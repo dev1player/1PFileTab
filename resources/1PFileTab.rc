@@ -1,0 +1,29 @@
+#include <winuser.h>
+#include "resource.h"
+
+IDI_APPICON ICON "app.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+IDB_SEARCH_LIGHT RCDATA "search_light.png"
+IDB_SEARCH_DARK  RCDATA "search_dark.png"
+IDB_FILTER_LIGHT RCDATA "filter_light.png"
+IDB_FILTER_DARK  RCDATA "filter_dark.png"
+
+1 VERSIONINFO
+ FILEVERSION 1,0,1,0
+ PRODUCTVERSION 1,0,1,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041204B0"
+    BEGIN
+      VALUE "FileDescription", "1P FileTab"
+      VALUE "ProductName", "1P FileTab"
+      VALUE "FileVersion", "1.0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0412, 1200
+  END
+END

@@ -1,0 +1,69 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Core">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Win32 UI">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Resource Files">
+      <UniqueIdentifier>{B2E91C4A-5D12-4F8B-91C3-2D4E6F8A0B12}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;png;manifest</Extensions>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\core\FileEntry.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\core\Json.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\core\PathRules.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\core\Settings.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\core\Text.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\win\Dialogs.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\FileView.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\FolderTab.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\FsServices.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\Images.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\main.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\MainWindow.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\PaneView.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\PaneViewUi.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\SearchBar.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\SearchIcons.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\SettingsService.cpp"><Filter>Win32 UI</Filter></ClCompile>
+    <ClCompile Include="src\win\Win.cpp"><Filter>Win32 UI</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\core\FileEntry.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\GridNavigation.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\Json.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\LruCache.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\NavigationHistory.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\PathRules.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\QuickFind.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\Settings.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\core\Text.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\win\Dialogs.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\FileView.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\FolderTab.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\FsServices.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\Images.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\MainWindow.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\PaneView.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\SearchBar.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\SearchIcons.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\SettingsService.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\Win.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="src\win\Workers.h"><Filter>Win32 UI</Filter></ClInclude>
+    <ClInclude Include="resources\resource.h"><Filter>Resource Files</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="resources\1PFileTab.rc"><Filter>Resource Files</Filter></ResourceCompile>
+    <Manifest Include="resources\app.manifest"><Filter>Resource Files</Filter></Manifest>
+    <Image Include="resources\app.ico"><Filter>Resource Files</Filter></Image>
+    <Image Include="resources\app.png"><Filter>Resource Files</Filter></Image>
+    <Image Include="resources\filter_dark.png"><Filter>Resource Files</Filter></Image>
+    <Image Include="resources\filter_light.png"><Filter>Resource Files</Filter></Image>
+    <Image Include="resources\search_dark.png"><Filter>Resource Files</Filter></Image>
+    <Image Include="resources\search_light.png"><Filter>Resource Files</Filter></Image>
+  </ItemGroup>
+</Project>
