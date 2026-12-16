@@ -209,13 +209,7 @@ void MainWindow::CreateChildren() {
     SetDateFormat(SettingsService::Get().state.dateFormat);
     ui::SetAutoFitFonts(SettingsService::Get().state.autoFitFontUi);
     if (SettingsService::Get().state.fonts.empty()) {
-        NONCLIENTMETRICSW ncm{};
-        ncm.cbSize = sizeof(ncm);
-        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) && ncm.lfMessageFont.lfFaceName[0] != L'\0') {
-            int pt = MulDiv(std::abs(ncm.lfMessageFont.lfHeight), 96, static_cast<int>(ui::dpi));
-            if (pt < 6 || pt > 40) pt = 12;
-            SettingsService::Get().state.fonts.assign(static_cast<size_t>(kFontElementCount), FontSetting{ncm.lfMessageFont.lfFaceName, pt});
-        }
+        SettingsService::Get().state.fonts = DefaultFonts();
     }
     ui::SetElementFonts(SettingsService::Get().state.fonts);   // 저장된 요소별 글꼴 적용
 

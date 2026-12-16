@@ -54,11 +54,6 @@ FontSetting DefaultFont(FontElement e) {
     FontSetting f;
     if (e == FontElement::Bookmark) f.size = 10;
     else if (e == FontElement::Header || e == FontElement::Status) f.size = 9;
-    NONCLIENTMETRICSW ncm{};
-    ncm.cbSize = sizeof(ncm);
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) && ncm.lfMessageFont.lfFaceName[0] != L'\0') {
-        f.face = ncm.lfMessageFont.lfFaceName;
-    }
     return f;
 }
 
