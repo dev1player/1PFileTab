@@ -152,7 +152,7 @@ MainWindow* MainWindow::Create(HINSTANCE instance, int showCommand) {
     ui::SetDpi(GetDpiForSystem());
     const AppSettings& st = SettingsService::Get().state;
     auto dipToPx = [](double dip) { return static_cast<int>(dip * ui::dpi / 96.0 + 0.5); };
-    double widthDip = 1280, heightDip = 820;
+    double widthDip = 900, heightDip = 700;
     if (st.dualPane && st.dualWindowWidth && *st.dualWindowWidth >= kMinWidthDip) widthDip = *st.dualWindowWidth;
     else if (st.windowWidth && *st.windowWidth >= kMinWidthDip) widthDip = *st.windowWidth;
     if (st.windowHeight && *st.windowHeight >= kMinHeightDip) heightDip = *st.windowHeight;
