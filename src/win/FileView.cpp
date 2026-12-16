@@ -1,4 +1,7 @@
 ﻿#include "FileView.h"
+
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
 #include "core/GridNavigation.h"
 #include "core/QuickFind.h"
 #include <cwctype>
@@ -513,6 +516,8 @@ void FileView::SetTab(std::shared_ptr<FolderTab> tab) {
     if (tab_) SaveStateToTab();
     tab_ = std::move(tab);
     typeBuf_.clear();
+    composing_.clear();
+    typeSession_ = false;
     pendingInitialSelection_ = false;
     if (!tab_) {
         items_.reset();
@@ -600,7 +605,13 @@ void FileView::OnTabChanged(unsigned what) {
                     }
             }
         }
-        typeBuf_.clear();
+        if (Finding()) {
+            RefreshFindMatches();   // 폴더가 갱신돼도 검색어와 강조는 유지하고 일치 목록만 다시 만든다
+        } else {
+            typeBuf_.clear();
+            composing_.clear();
+            typeSession_ = false;
+        }
         ComputeLayout();
         if (needScrollToFocus && focus_ >= 0) EnsureVisible(focus_);
         SelectTopVisibleItemIfNeeded();
@@ -940,7 +951,11 @@ void FileView::OnLButtonUp(int x, int y) {
 
 void FileView::OnKeyDown(WPARAM key) {
     if (HandleFindKey(key)) return;
-    if (!Finding() && !(key >= '0' && key <= '9') && !(key >= 'A' && key <= 'Z') && !(key >= VK_NUMPAD0 && key <= VK_NUMPAD9) && key != VK_SHIFT) EndFind(false);
+    // 글자를 만드는 키(영문·숫자·기호·한글 IME 입력)는 진행 중인 입력을 끊지 않는다. 이동·편집 키만 입력을 끝낸다.
+    const bool typingKey = (key >= '0' && key <= '9') || (key >= 'A' && key <= 'Z') || (key >= VK_NUMPAD0 && key <= VK_DIVIDE) ||
+                           (key >= 0xBA && key <= 0xC0) || (key >= 0xDB && key <= 0xDF) || key == VK_OEM_102 || key == VK_SPACE || key == VK_SHIFT ||
+                           key == VK_CAPITAL || key == VK_PROCESSKEY || key == VK_PACKET || key == VK_HANGUL || key == VK_HANJA;
+    if (!Finding() && !typingKey) EndFind(false);
     const int n = ItemCount();
     if (n == 0) return;
     const bool ctrl = GetKeyState(VK_CONTROL) < 0;
@@ -1005,7 +1020,7 @@ void FileView::DrawFindName(HDC dc, int index, const std::wstring& name, RECT rc
     const int x = rc.left + ((flags & DT_CENTER) ? std::max(0, (ui::RcW(rc) - width) / 2) : 0);
     const int height = std::min(ui::RcH(rc), ui::TextHeight(dc, ui::ElementFont(FontElement::Name)));
     const int y = rc.top + ((flags & DT_VCENTER) ? (ui::RcH(rc) - height) / 2 : 0);
-    for (const auto& range : FindRanges(name, typeBuf_)) {
+    for (const auto& range : FindRanges(name, Query())) {
         if (range.first >= visible) break;
         const size_t end = std::min(visible, range.first + range.second);
         RECT mark{x + ui::TextWidth(dc, name.substr(0, range.first), ui::ElementFont(FontElement::Name)), y,
@@ -1053,20 +1068,53 @@ void FileView::PaintFindBar(HDC dc) {
     RECT queryRc = inner;
     queryRc.right = std::max(queryRc.left, countRc.left - ui::S(8));
 
-    ui::DrawTextIn(dc, typeBuf_, queryRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kText, nullptr, false);
+    ui::DrawTextIn(dc, Query(), queryRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kText, nullptr, false);
 
-    const COLORREF countColor = (total == 0 && !typeBuf_.empty()) ? RGB(220, 53, 69) : ui::kTextDim;
+    const COLORREF countColor = (total == 0 && !Query().empty()) ? RGB(220, 53, 69) : ui::kTextDim;
     ui::DrawTextIn(dc, countStr, countRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, countColor, ui::font);
 }
 
-void FileView::UpdateFind() {
-    findMatches_.clear();
-    if (Finding() && !typeBuf_.empty()) {
-        for (int i = 0; i < ItemCount(); ++i)
-            if (FindContains((*items_)[static_cast<size_t>(i)].name, typeBuf_)) findMatches_.push_back(i);
+void FileView::SetLiveFind(const std::wstring& text) {
+    if (!tab_ || !items_) return;
+    if (text.size() < 2) {   // 한 글자 이하이면 강조를 끄고 원래 선택으로 되돌린다
+        ClearLiveFind();
+        return;
     }
+    if (!liveFind_) {
+        if (!typeSession_) BeginTypeSession(GetTickCount());   // Esc/닫기 때 되돌릴 선택 상태 저장
+        liveFind_ = true;
+    }
+    typeBuf_ = text;
+    composing_.clear();
+    findActive_ = true;
+    UpdateFind();
+}
+
+void FileView::ClearLiveFind() {
+    if (!liveFind_) return;
+    liveFind_ = false;
+    EndFind(true);
+}
+
+void FileView::FindStep(bool reverse) {
+    if (!Finding() || findMatches_.empty()) return;
+    const int target = FindNextMatch(findMatches_, focus_, reverse);
+    if (target >= 0) MoveFocus(target, false, false);
+}
+
+void FileView::RefreshFindMatches() {
+    findMatches_.clear();
+    const std::wstring query = Query();
+    if (Finding() && !query.empty() && items_) {
+        for (int i = 0; i < ItemCount(); ++i)
+            if (FindContains((*items_)[static_cast<size_t>(i)].name, query)) findMatches_.push_back(i);
+    }
+}
+
+void FileView::UpdateFind() {
+    RefreshFindMatches();
     ComputeLayout();
-    if (Finding() && !typeBuf_.empty()) {
+    if (Finding() && !Query().empty()) {
         const int refFocus = focus_ >= 0 ? focus_ : (findSavedFocus_ >= 0 ? findSavedFocus_ : -1);
         const int target = FindClosestBelow(findMatches_, refFocus);
         if (target >= 0) MoveFocus(target, false, false);
@@ -1074,11 +1122,55 @@ void FileView::UpdateFind() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void FileView::EndFind(bool restore) {
-    if (typeBuf_.empty() && !Finding()) return;
-    bool wasFinding = Finding();
-    findActive_ = false;
+// 첫 글자를 입력할 때 현재 선택 상태를 저장해 두었다가 Esc 로 되돌린다.
+void FileView::BeginTypeSession(DWORD now) {
+    findSavedSelection_ = sel_;
+    findSavedCount_ = selCount_;
+    findSavedFocus_ = focus_;
+    findSavedAnchor_ = anchor_;
+    findSavedScroll_ = scrollY_;
     typeBuf_.clear();
+    firstCharTick_ = now;
+    typeSession_ = true;
+}
+
+// 한글처럼 IME 로 조합하며 입력하는 글자: 조합이 끝나기 전에도 입력 중인 글자로 바로 검색한다.
+void FileView::OnComposition(const std::wstring& comp) {
+    if (!tab_ || !items_) return;
+    composing_ = comp;
+    if (Finding()) {
+        UpdateFind();
+        return;
+    }
+    if (comp.empty()) return;
+    const DWORD now = GetTickCount();
+    if (!typeSession_ || now - firstCharTick_ > 2000) BeginTypeSession(now);
+    const std::wstring query = Query();
+    if (query.size() >= 2) {
+        findActive_ = true;
+        UpdateFind();
+    } else {
+        // 한 글자: 입력을 시작하던 때의 위치 기준으로 찾아 조합 중에 위치가 밀리지 않게 한다.
+        int target = FindSingleKey(ItemCount(), findSavedFocus_, query, [&](int i) -> const std::wstring& {
+            return (*items_)[static_cast<size_t>(i)].name;
+        });
+        if (target >= 0) MoveFocus(target, false, false);
+    }
+}
+
+void FileView::EndFind(bool restore) {
+    if (typeBuf_.empty() && composing_.empty() && !typeSession_ && !Finding()) return;
+    bool wasFinding = Finding();
+    if (!composing_.empty()) {   // 조합 중이던 글자는 IME 에서도 취소한다
+        if (HIMC imc = ImmGetContext(hwnd_)) {
+            ImmNotifyIME(imc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            ImmReleaseContext(hwnd_, imc);
+        }
+    }
+    findActive_ = false;
+    liveFind_ = false;
+    typeSession_ = false;    typeBuf_.clear();
+    composing_.clear();
     findMatches_.clear();
     firstCharTick_ = 0;
     if (restore && wasFinding && findSavedSelection_.size() == sel_.size()) {
@@ -1096,7 +1188,7 @@ void FileView::EndFind(bool restore) {
 }
 
 bool FileView::HandleFindKey(WPARAM key) {
-    if (!HasFocus() || (typeBuf_.empty() && !Finding())) return false;
+    if (!HasFocus() || (typeBuf_.empty() && composing_.empty() && !Finding())) return false;
     if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) {
         if (!Finding()) EndFind(false);
         return false;
@@ -1127,41 +1219,31 @@ bool FileView::HandleFindKey(WPARAM key) {
 }
 
 void FileView::OnChar(wchar_t ch) {
-    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || !tab_) return;
+    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || !tab_ || !items_) return;
     if (!std::iswalnum(ch) && !(ch >= 0xAC00 && ch <= 0xD7A3) && !(ch >= 0x3131 && ch <= 0x318E) && !(ch >= 0x1100 && ch <= 0x11FF) && !(Finding() && ch >= 32 && ch != 127)) return;
 
     DWORD now = GetTickCount();
 
     if (Finding()) {
         // 이미 찾기 상태에 진입한 경우: 글자 추가 후 검색 갱신
-        if (typeBuf_.size() >= 260) return;
+        if (typeBuf_.size() + composing_.size() >= 260) return;
         typeBuf_ += ch;
         UpdateFind();
         return;
     }
 
-    // 아직 찾기 상태가 아닌 경우:
-    // 첫 키 입력 후 2초가 지났거나 버퍼가 비어있으면 새로 첫 키로 시작
-    if (typeBuf_.empty() || (now - firstCharTick_ > 2000)) {
-        findSavedSelection_ = sel_;
-        findSavedCount_ = selCount_;
-        findSavedFocus_ = focus_;
-        findSavedAnchor_ = anchor_;
-        findSavedScroll_ = scrollY_;
-        typeBuf_.clear();
-        firstCharTick_ = now;
-    }
+    // 아직 찾기 상태가 아닌 경우: 입력 시작 후 2초가 지났거나 입력이 시작되지 않았으면 새로 시작
+    if (!typeSession_ || (now - firstCharTick_ > 2000)) BeginTypeSession(now);
 
     if (typeBuf_.size() >= 260) return;
     typeBuf_ += ch;
 
-    if (typeBuf_.size() >= 2) {
-        // 첫 키 입력 후 2초 이내에 2글자 이상 입력됨 -> 찾기 상태 진입
+    if (Query().size() >= 2) {
+        // 첫 글자 입력 후 2초 이내에 2글자 이상 입력됨 -> 찾기 상태 진입
         findActive_ = true;
         UpdateFind();
     } else {
-        // 키를 한 글자만 입력한 상태:
-        // 해당 키로 시작하는 현재 아이템의 아래쪽으로 가장 가까운 아이템으로 이동
+        // 한 글자만 입력한 상태: 그 글자로 시작하는 현재 위치 아래쪽의 가장 가까운 항목으로 이동
         int target = FindSingleKey(ItemCount(), focus_, typeBuf_, [&](int i) -> const std::wstring& {
             return (*items_)[static_cast<size_t>(i)].name;
         });
@@ -1279,6 +1361,30 @@ LRESULT FileView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         case WM_KEYDOWN: OnKeyDown(wParam); return 0;
         case WM_CHAR: OnChar(static_cast<wchar_t>(wParam)); return 0;
+        case WM_IME_STARTCOMPOSITION: return 0;   // 조합 중인 글자는 아래 찾기 줄에 직접 보여 준다
+        case WM_IME_COMPOSITION: {
+            HIMC imc = ImmGetContext(hwnd_);
+            if (!imc) break;
+            auto read = [&](DWORD flag) {
+                std::wstring out;
+                const LONG bytes = ImmGetCompositionStringW(imc, flag, nullptr, 0);
+                if (bytes > 0) {
+                    out.resize(static_cast<size_t>(bytes) / sizeof(wchar_t));
+                    ImmGetCompositionStringW(imc, flag, out.data(), static_cast<DWORD>(bytes));
+                }
+                return out;
+            };
+            const std::wstring result = (lParam & GCS_RESULTSTR) ? read(GCS_RESULTSTR) : std::wstring();
+            const std::wstring comp = (lParam & GCS_COMPSTR) ? read(GCS_COMPSTR) : std::wstring();
+            ImmReleaseContext(hwnd_, imc);
+            composing_.clear();
+            for (wchar_t c : result) OnChar(c);                   // 확정된 글자
+            if (lParam & GCS_COMPSTR) OnComposition(comp);        // 조합 중인 글자(없으면 빈 문자열)
+            return 0;
+        }
+        case WM_IME_ENDCOMPOSITION:
+            if (!composing_.empty()) OnComposition(std::wstring());
+            return 0;
         case WM_NOTIFY: {
             auto* hdr = reinterpret_cast<NMHDR*>(lParam);
             if (hdr && hdr->hwndFrom == tip_ && hdr->code == TTN_GETDISPINFOW) {

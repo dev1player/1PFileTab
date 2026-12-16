@@ -41,6 +41,7 @@ public:
     void ToggleFind();
     void OpenFind();
     void CloseFind();
+    void FindStep(bool reverse) { if (files_) files_->FindStep(reverse); }   // 검색 상자 입력 중 Tab: 다음/이전 일치 항목
     bool IsFindVisible() const { auto t = SelectedTab(); return t && t->findOpen; }
     bool IsFindFocused() const { return searchBar_ && searchBar_->ContainsFocus(); }
 
