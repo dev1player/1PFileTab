@@ -81,6 +81,8 @@ extern COLORREF kPanelBg;
 extern COLORREF kStripBg;
 extern COLORREF kFieldBg;
 extern COLORREF kFieldBorder;
+extern COLORREF kAddressBg;
+extern COLORREF kAddressBorder;
 extern COLORREF kBorder;
 extern COLORREF kBorderIdle;
 extern COLORREF kAccent;

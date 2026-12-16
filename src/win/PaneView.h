@@ -69,7 +69,6 @@ public:
     void Up();
     void OpenSelected();
     void CreateFolder();
-    void AddSelectedBookmarks();
     void AddCurrentBookmark();
     void LoadFolderGroup(const FolderGroup& group);
     std::vector<FileEntry> SelectedEntries() const { return files_ ? files_->SelectedEntries() : std::vector<FileEntry>(); }

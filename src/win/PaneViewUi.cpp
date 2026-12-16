@@ -73,10 +73,10 @@ void PaneView::Layout() {
     const RECT in{0, 0, W, H};   // 활성 패널 테두리를 없앴으므로 안쪽 여백이 없다(탭이 제목 표시줄 바로 아래에 붙는다)
     tabStrip_ = {in.left, in.top, in.right, in.top + ui::FitHeight(FontElement::Tab, 26)};
     // 탭 추가(+)·탭 목록(▼) 버튼과 탭 영역은 탭 개수에 따라 달라지므로 EnsureTabLayout 에서 정한다.
-    const int y1 = tabStrip_.bottom + ui::S(5);   // 탭 줄 바로 아래에서 주소 줄이 시작한다(공백 없음)
+    const int y1 = tabStrip_.bottom + ui::S(6);   // 주소표시줄 y좌표
     const int addrH = ui::FitHeight(FontElement::Address, 26);
     // 위로가기와 주소 표시줄 영역 내부 좌우에 2픽셀 여백 추가
-    upBtn_ = {in.left + ui::S(6), y1 + ui::S(1), in.left + ui::S(30), y1 + addrH - ui::S(1)};
+    upBtn_ = {in.left + ui::S(6), y1 + ui::S(1), in.left + ui::S(30), y1 + addrH - ui::S(2)};
     starBtn_ = {upBtn_.right, upBtn_.top, upBtn_.right + ui::S(22), upBtn_.bottom};
     addrRect_ = {starBtn_.right, upBtn_.top, in.right - ui::S(6), upBtn_.bottom};
 
@@ -299,9 +299,9 @@ std::wstring PaneView::TooltipFor(int x, int y) {
         case HitKind::Plus: return TranslateUiText(L"새 탭 (Ctrl+T)");
         case HitKind::FitColumns: return TranslateUiText(L"열 크기 자동 조정");
         case HitKind::ApplyColumnsToAll: return TranslateUiText(L"현재 열 크기를 모든 탭에 적용");
-        case HitKind::Up: return TranslateUiText(L"상위 폴더 (Alt+↑)");
+        case HitKind::Up: return TranslateUiText(L"상위 폴더");
         case HitKind::Group: return TranslateUiText(L"폴더 그룹");
-        case HitKind::Star: return TranslateUiText(IsCurrentPathBookmarked() ? L"현재 폴더 북마크 해제" : L"현재 폴더를 북마크에 추가");
+        case HitKind::Star: return TranslateUiText(IsCurrentPathBookmarked() ? L"북마크 해제" : L"북마크에 추가");
         default: return L"";
     }
 }
@@ -406,10 +406,19 @@ void PaneView::Paint() {
             }
         }
 
-        // 위로가기, 북마크 추가, 주소줄을 하나의 외곽 테두리로 묶는다 (좌우 2px 여백 적용된 영역)
+        // 주소표시줄 배경색 테두리색
         const RECT addressGroup{upBtn_.left, upBtn_.top, addrRect_.right, addrRect_.bottom};
-        ui::FillRectColor(dc, addressGroup, ui::kStripBg);
-        ui::FrameRectColor(dc, addressGroup, ui::kFieldBorder);
+        HPEN addressPen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), ui::kAddressBorder);
+        HBRUSH addressBrush = CreateSolidBrush(ui::kAddressBg);
+        HGDIOBJ oldAddressPen = SelectObject(dc, addressPen);
+        HGDIOBJ oldAddressBrush = SelectObject(dc, addressBrush);
+        const int addressCorner = ui::S(4);
+        RoundRect(dc, addressGroup.left, addressGroup.top, addressGroup.right, addressGroup.bottom,
+                  addressCorner, addressCorner);
+        SelectObject(dc, oldAddressBrush);
+        SelectObject(dc, oldAddressPen);
+        DeleteObject(addressBrush);
+        DeleteObject(addressPen);
 
         // 북마크 추가/해제 버튼 (현재 경로가 북마크에 등록된 경우 내부 색을 채운다)
         {
@@ -440,7 +449,7 @@ void PaneView::Paint() {
             RECT upBg{upBtn_.left + ui::S(1), upBtn_.top + ui::S(1), upBtn_.right - ui::S(1), upBtn_.bottom - ui::S(1)};
             if (pressed) ui::FillRectColor(dc, upBg, ui::kPressed);
             else if (hot) ui::FillRectColor(dc, upBg, ui::kHover);
-            ui::FillRectColor(dc, RECT{upBtn_.right - ui::S(1), upBtn_.top, upBtn_.right, upBtn_.bottom}, ui::kFieldBorder);
+            ui::FillRectColor(dc, RECT{upBtn_.right - ui::S(1), upBtn_.top, upBtn_.right, upBtn_.bottom}, ui::kAddressBorder);
             RECT upTextRc{upBtn_.left + ui::S(2), upBtn_.top, upBtn_.right - ui::S(2), upBtn_.bottom};
             ui::DrawTextIn(dc, L"↑", upTextRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, canUp ? ui::kText : ui::kTextDim);
         }

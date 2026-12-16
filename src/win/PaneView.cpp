@@ -13,10 +13,338 @@ const wchar_t* kPaneClass = L"1PFileTabPane";
 constexpr UINT_PTR kRefreshTimer = 1;
 
 enum Cmd : UINT {
-    kCmdOpen = 1, kCmdNewFolder, kCmdCopy, kCmdPaste, kCmdRename, kCmdDelete, kCmdBookmarkSel, kCmdBookmarkCur,
+    kCmdOpen = 1, kCmdNewFolder, kCmdCopy, kCmdPaste, kCmdRename, kCmdDelete,
+    kCmdExtractToFolder = 10, kCmdCompressArchive,
     kCmdViewDetails = 20, kCmdViewLarge, kCmdViewMedium, kCmdRefresh, kCmdCloseTab = 40, kCmdBmEdit = 50, kCmdBmDelete,
     kCmdGroupEdit = 60, kCmdGroupDelete
 };
+
+enum class ArchiverKind { None, Bandizip, SevenZip, Alzip, WinRar, WindowsBuiltIn };
+
+struct ArchiverInfo {
+    ArchiverKind kind = ArchiverKind::None;
+    std::wstring name;
+    std::wstring exePath;
+};
+
+std::wstring QuoteArg(const std::wstring& s) {
+    return L"\"" + s + L"\"";
+}
+
+std::wstring GetExtLower(const std::wstring& path) {
+    std::wstring ext = path::Extension(path);
+    for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+    return ext;
+}
+
+bool IsArchiveFile(const std::wstring& path) {
+    const std::wstring ext = GetExtLower(path);
+    return ext == L".zip" || ext == L".7z" || ext == L".rar" || ext == L".alz" || ext == L".egg" ||
+           ext == L".tar" || ext == L".gz" || ext == L".tgz" || ext == L".bz2" || ext == L".xz" ||
+           ext == L".cab" || ext == L".iso" || ext == L".z01" || ext == L".001";
+}
+
+std::wstring StripArchiveExt(const std::wstring& fileName) {
+    std::wstring lower = fileName;
+    for (auto& c : lower) c = static_cast<wchar_t>(towlower(c));
+    if (lower.size() > 7 && lower.substr(lower.size() - 7) == L".tar.gz")
+        return fileName.substr(0, fileName.size() - 7);
+    if (lower.size() > 8 && lower.substr(lower.size() - 8) == L".tar.bz2")
+        return fileName.substr(0, fileName.size() - 8);
+    if (lower.size() > 7 && lower.substr(lower.size() - 7) == L".tar.xz")
+        return fileName.substr(0, fileName.size() - 7);
+    const size_t dot = fileName.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) return fileName.substr(0, dot);
+    return fileName + L"_extracted";
+}
+
+std::wstring ReadRegString(HKEY root, const wchar_t* subKey, const wchar_t* valueName) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) return {};
+    DWORD type = 0, cb = 0;
+    std::wstring result;
+    if (RegQueryValueExW(hKey, valueName, nullptr, &type, nullptr, &cb) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ) && cb >= sizeof(wchar_t)) {
+        result.resize(cb / sizeof(wchar_t));
+        if (RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(result.data()), &cb) == ERROR_SUCCESS) {
+            while (!result.empty() && result.back() == L'\0') result.pop_back();
+            if (type == REG_EXPAND_SZ && !result.empty()) {
+                DWORD req = ExpandEnvironmentStringsW(result.c_str(), nullptr, 0);
+                if (req > 0) {
+                    std::wstring exp(req, L'\0');
+                    ExpandEnvironmentStringsW(result.c_str(), exp.data(), req);
+                    while (!exp.empty() && exp.back() == L'\0') exp.pop_back();
+                    result = std::move(exp);
+                }
+            }
+        } else {
+            result.clear();
+        }
+    }
+    RegCloseKey(hKey);
+    return result;
+}
+
+std::wstring UnquoteExePath(std::wstring s) {
+    s = Trim(s);
+    if (s.size() >= 2 && s.front() == L'"') {
+        size_t end = s.find(L'"', 1);
+        if (end != std::wstring::npos) return s.substr(1, end - 1);
+    }
+    size_t exePos = s.find(L".exe");
+    if (exePos == std::wstring::npos) exePos = s.find(L".EXE");
+    if (exePos != std::wstring::npos) return s.substr(0, exePos + 4);
+    return s;
+}
+
+std::wstring FindInstalledExe(const wchar_t* appPathKey, const std::vector<std::wstring>& candidates) {
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        std::wstring regPath = ReadRegString(root, appPathKey, nullptr);
+        regPath = UnquoteExePath(regPath);
+        if (!regPath.empty() && PathExists(regPath) && !IsDirectoryPath(regPath)) return regPath;
+    }
+    for (const auto& c : candidates) {
+        if (!c.empty() && PathExists(c) && !IsDirectoryPath(c)) return c;
+    }
+    return {};
+}
+
+std::wstring EnvPath(const wchar_t* var, const wchar_t* rel) {
+    wchar_t buf[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableW(var, buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    return path::Combine(buf, rel);
+}
+
+ArchiverInfo DetectPrimaryArchiver() {
+    // 1. 반디집 (Bandizip.exe - GUI 실행 파일. bz.exe와 동일한 명령 체계를 지원하며 진행창/오류창을 표시한다)
+    {
+        std::wstring exe = FindInstalledExe(
+            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Bandizip.exe",
+            {
+                EnvPath(L"ProgramFiles", L"Bandizip\\Bandizip.exe"),
+                EnvPath(L"ProgramFiles(x86)", L"Bandizip\\Bandizip.exe"),
+                EnvPath(L"LOCALAPPDATA", L"Programs\\Bandizip\\Bandizip.exe")
+            });
+        if (!exe.empty()) {
+            return {ArchiverKind::Bandizip, L"반디집", std::move(exe)};
+        }
+    }
+    // 2. 7-Zip
+    {
+        std::wstring exe = FindInstalledExe(
+            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\7zFM.exe",
+            {
+                EnvPath(L"ProgramFiles", L"7-Zip\\7zG.exe"),
+                EnvPath(L"ProgramFiles(x86)", L"7-Zip\\7zG.exe"),
+                EnvPath(L"ProgramFiles", L"7-Zip\\7zFM.exe"),
+                EnvPath(L"ProgramFiles(x86)", L"7-Zip\\7zFM.exe")
+            });
+        if (!exe.empty()) {
+            // 7zFM.exe가 반환된 경우 같은 폴더에 7zG.exe(GUI 진행창 지원)가 있으면 우선 사용
+            std::wstring dir = path::Parent(exe);
+            std::wstring guiExe = path::Combine(dir, L"7zG.exe");
+            if (PathExists(guiExe) && !IsDirectoryPath(guiExe)) exe = std::move(guiExe);
+            return {ArchiverKind::SevenZip, L"7-Zip", std::move(exe)};
+        }
+    }
+    // 3. 알집 (ALZip)
+    {
+        std::wstring exe = FindInstalledExe(
+            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\ALZip.exe",
+            {
+                EnvPath(L"ProgramFiles(x86)", L"ESTsoft\\ALZip\\ALZip.exe"),
+                EnvPath(L"ProgramFiles", L"ESTsoft\\ALZip\\ALZip.exe")
+            });
+        if (!exe.empty()) return {ArchiverKind::Alzip, L"알집", std::move(exe)};
+    }
+    // 4. WinRAR
+    {
+        std::wstring exe = FindInstalledExe(
+            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\WinRAR.exe",
+            {
+                EnvPath(L"ProgramFiles", L"WinRAR\\WinRAR.exe"),
+                EnvPath(L"ProgramFiles(x86)", L"WinRAR\\WinRAR.exe")
+            });
+        if (!exe.empty()) return {ArchiverKind::WinRar, L"WinRAR", std::move(exe)};
+    }
+    // 5. Windows 기본 ZIP 지원 (PowerShell Compress-Archive / Expand-Archive)
+    return {ArchiverKind::WindowsBuiltIn, L"Windows", L"powershell.exe"};
+}
+
+bool LaunchProcessDetached(const std::wstring& exe, const std::wstring& args, const std::wstring& workDir, bool hideWindow = false) {
+    std::wstring cmdLine = QuoteArg(exe) + L" " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    if (hideWindow) {
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+    }
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
+    mutableCmd.push_back(L'\0');
+    const wchar_t* cwd = (!workDir.empty() && IsDirectoryPath(workDir)) ? workDir.c_str() : nullptr;
+    if (!CreateProcessW(exe.c_str(), mutableCmd.data(), nullptr, nullptr, FALSE,
+                        hideWindow ? CREATE_NO_WINDOW : 0, nullptr, cwd, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+std::wstring EscapePsSingleQuoted(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 8);
+    for (wchar_t c : s) {
+        if (c == L'\'') out += L"''";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+void ExecuteExtractToFolder(HWND owner, const ArchiverInfo& archiver, const std::wstring& archivePath) {
+    const std::wstring parentDir = path::Parent(archivePath);
+    const std::wstring folderName = StripArchiveExt(path::FileName(archivePath));
+    const std::wstring destDir = path::Combine(parentDir, folderName);
+
+    bool ok = false;
+    switch (archiver.kind) {
+        case ArchiverKind::Bandizip: {
+            // 반디집: Bandizip.exe x -aou -o:"대상폴더" "압축파일"
+            // (-aou: 같은 이름 파일이 있으면 자동으로 이름 변경, 대상 폴더는 반디집이 알아서 생성)
+            std::wstring args = L"x -aou -o:" + QuoteArg(destDir) + L" " + QuoteArg(archivePath);
+            ok = LaunchProcessDetached(archiver.exePath, args, parentDir);
+            break;
+        }
+        case ArchiverKind::SevenZip: {
+            // 7-Zip: 7zG.exe x "압축파일" -o"대상폴더"
+            std::wstring args = L"x " + QuoteArg(archivePath) + L" -o" + QuoteArg(destDir);
+            ok = LaunchProcessDetached(archiver.exePath, args, parentDir);
+            break;
+        }
+        case ArchiverKind::Alzip: {
+            // 알집: ALZip.exe -x "압축파일" "대상폴더"
+            CreateDirectoryW(destDir.c_str(), nullptr);
+            std::wstring args = L"-x " + QuoteArg(archivePath) + L" " + QuoteArg(destDir);
+            ok = LaunchProcessDetached(archiver.exePath, args, parentDir);
+            break;
+        }
+        case ArchiverKind::WinRar: {
+            // WinRAR: WinRAR.exe x "압축파일" "대상폴더\"
+            CreateDirectoryW(destDir.c_str(), nullptr);
+            std::wstring destSlash = destDir;
+            if (!destSlash.empty() && destSlash.back() != L'\\') destSlash.push_back(L'\\');
+            std::wstring args = L"x " + QuoteArg(archivePath) + L" " + QuoteArg(destSlash);
+            ok = LaunchProcessDetached(archiver.exePath, args, parentDir);
+            break;
+        }
+        case ArchiverKind::WindowsBuiltIn: {
+            std::wstring psCmd = L"-NoProfile -NonInteractive -Command \"Expand-Archive -LiteralPath '" +
+                                 EscapePsSingleQuoted(archivePath) + L"' -DestinationPath '" +
+                                 EscapePsSingleQuoted(destDir) + L"' -Force\"";
+            wchar_t sysDir[MAX_PATH]{};
+            GetSystemDirectoryW(sysDir, MAX_PATH);
+            std::wstring psExe = path::Combine(sysDir, L"WindowsPowerShell\\v1.0\\powershell.exe");
+            ok = LaunchProcessDetached(psExe, psCmd, parentDir, true);
+            break;
+        }
+        default:
+            break;
+    }
+    if (!ok) {
+        ui::ShowError(owner, L"압축을 풀 수 없습니다.", L"압축 풀기");
+    }
+}
+
+void ExecuteCompressArchive(HWND owner, const ArchiverInfo& archiver, const std::vector<std::wstring>& paths, const std::wstring& currentDir) {
+    if (paths.empty()) return;
+    std::wstring baseDir = !currentDir.empty() ? currentDir : path::Parent(paths[0]);
+    std::wstring baseName;
+    if (paths.size() == 1) {
+        std::wstring p = paths[0];
+        while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+        baseName = path::FileName(p);
+        if (!IsDirectoryPath(p)) {
+            const size_t dot = baseName.find_last_of(L'.');
+            if (dot != std::wstring::npos && dot > 0) baseName = baseName.substr(0, dot);
+        }
+    } else {
+        std::wstring d = baseDir;
+        while (d.size() > 3 && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+        baseName = path::FileName(d);
+    }
+    if (baseName.empty()) baseName = L"Archive";
+
+    bool ok = false;
+    switch (archiver.kind) {
+        case ArchiverKind::Bandizip: {
+            // 반디집 "새 압축 파일" 대화상자 열기: Bandizip.exe cd "기본이름.zip" "파일1" "파일2" ...
+            // (바로 압축하지 않고, 사용자가 이름/형식/옵션을 정한 뒤 압축을 실행한다)
+            // 명령 형식이 <명령> <압축파일> <파일들...> 이므로 압축 파일 이름을 먼저 넘긴다.
+            std::wstring zipPath = path::Combine(baseDir, baseName + L".zip");
+            int suffix = 2;
+            while (PathExists(zipPath)) {
+                zipPath = path::Combine(baseDir, baseName + L" (" + std::to_wstring(suffix++) + L").zip");
+            }
+            std::wstring args = L"cd " + QuoteArg(zipPath);
+            for (const auto& p : paths) {
+                std::wstring item = p;
+                // 폴더 경로 끝의 백슬래시는 닫는 따옴표를 이스케이프시키므로 제거
+                while (item.size() > 3 && (item.back() == L'\\' || item.back() == L'/')) item.pop_back();
+                args += L" " + QuoteArg(item);
+            }
+            ok = LaunchProcessDetached(archiver.exePath, args, baseDir);
+            break;
+        }
+        case ArchiverKind::SevenZip: {
+            // 7-Zip 압축 대화상자 열기: 7zG.exe a -ad "파일1" "파일2" ...
+            std::wstring args = L"a -ad";
+            for (const auto& p : paths) args += L" " + QuoteArg(p);
+            ok = LaunchProcessDetached(archiver.exePath, args, baseDir);
+            break;
+        }
+        case ArchiverKind::Alzip: {
+            // 알집 압축 대화상자: ALZip.exe -a "파일1" "파일2" ...
+            std::wstring args = L"-a";
+            for (const auto& p : paths) args += L" " + QuoteArg(p);
+            ok = LaunchProcessDetached(archiver.exePath, args, baseDir);
+            break;
+        }
+        case ArchiverKind::WinRar: {
+            // WinRAR 압축 대화상자: WinRAR.exe a "파일1" "파일2" ...
+            std::wstring args = L"a";
+            for (const auto& p : paths) args += L" " + QuoteArg(p);
+            ok = LaunchProcessDetached(archiver.exePath, args, baseDir);
+            break;
+        }
+        case ArchiverKind::WindowsBuiltIn: {
+            std::wstring zipPath = path::Combine(baseDir, baseName + L".zip");
+            int suffix = 2;
+            while (PathExists(zipPath)) {
+                zipPath = path::Combine(baseDir, baseName + L" (" + std::to_wstring(suffix++) + L").zip");
+            }
+            std::wstring listLiteral;
+            for (size_t i = 0; i < paths.size(); ++i) {
+                if (i > 0) listLiteral += L", ";
+                listLiteral += L"'" + EscapePsSingleQuoted(paths[i]) + L"'";
+            }
+            std::wstring psCmd = L"-NoProfile -NonInteractive -Command \"Compress-Archive -LiteralPath @(" +
+                                 listLiteral + L") -DestinationPath '" +
+                                 EscapePsSingleQuoted(zipPath) + L"' -Force\"";
+            wchar_t sysDir[MAX_PATH]{};
+            GetSystemDirectoryW(sysDir, MAX_PATH);
+            std::wstring psExe = path::Combine(sysDir, L"WindowsPowerShell\\v1.0\\powershell.exe");
+            ok = LaunchProcessDetached(psExe, psCmd, baseDir, true);
+            break;
+        }
+        default:
+            break;
+    }
+    if (!ok) {
+        ui::ShowError(owner, L"압축을 시작할 수 없습니다.", L"압축하기");
+    }
+}
 }  // namespace
 
 // ======================= 북마크 드롭 대상 (탐색기에서 폴더를 끌어다 놓기) =======================
@@ -587,13 +915,6 @@ void PaneView::AddBookmarksFromPaths(const std::vector<std::wstring>& paths) {
     if (!firstError.empty()) ui::ShowError(hwnd_, firstError);
 }
 
-void PaneView::AddSelectedBookmarks() {
-    std::vector<std::wstring> dirs;
-    for (const auto& e : SelectedEntries())
-        if (e.IsDir()) dirs.push_back(files_->FullPath(e));
-    AddBookmarksFromPaths(dirs);
-}
-
 bool PaneView::IsCurrentPathBookmarked() const {
     auto t = SelectedTab();
     if (!t) return false;
@@ -818,21 +1139,31 @@ void PaneView::OnGroupMenuRightClick(int index) {
 
 void PaneView::ShowFilesMenu(POINT screen) {
     auto entries = SelectedEntries();
+    auto selPaths = SelectedPaths();
     auto tab = SelectedTab();
-    bool anyDir = false;
-    for (const auto& e : entries) anyDir = anyDir || e.IsDir();
     HMENU menu = CreatePopupMenu();
     auto flag = [](bool enabled) { return static_cast<UINT>(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED)); };
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdOpen, L"열기");
     AppendLocalizedMenuW(menu, MF_STRING, kCmdNewFolder, L"새 폴더");
+
+    ArchiverInfo archiver = DetectPrimaryArchiver();
+    if (!entries.empty() && !selPaths.empty() && archiver.kind != ArchiverKind::None) {
+        const bool singleArchive = (entries.size() == 1 && !entries[0].IsDir() && IsArchiveFile(selPaths[0]));
+        AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (singleArchive) {
+            std::wstring folderName = StripArchiveExt(path::FileName(selPaths[0]));
+            std::wstring extractLabel = MenuText(folderName + L"\\에 풀기");
+            ::AppendMenuW(menu, MF_STRING, kCmdExtractToFolder, extractLabel.c_str());
+        } else {
+            ::AppendMenuW(menu, MF_STRING, kCmdCompressArchive, L"압축하기");
+        }
+    }
+
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdCopy, L"복사\tCtrl+C");
     AppendLocalizedMenuW(menu, flag(ClipboardHasFiles()), kCmdPaste, L"붙여넣기\tCtrl+V");
     AppendLocalizedMenuW(menu, flag(entries.size() == 1), kCmdRename, L"이름 바꾸기\tF2");
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdDelete, L"삭제\tDel");
-    AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendLocalizedMenuW(menu, flag(anyDir), kCmdBookmarkSel, L"북마크에 추가");
-    AppendLocalizedMenuW(menu, MF_STRING, kCmdBookmarkCur, L"현재 폴더를 북마크에 추가");
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
     HMENU view = CreatePopupMenu();
     ViewMode mode = tab ? tab->Mode() : ViewMode::Details;
@@ -847,14 +1178,18 @@ void PaneView::ShowFilesMenu(POINT screen) {
     switch (cmd) {
         case kCmdOpen: if (cb.action) cb.action(this, FileAction::Open); break;
         case kCmdNewFolder: CreateFolder(); break;
+        case kCmdExtractToFolder:
+            if (selPaths.size() == 1) ExecuteExtractToFolder(hwnd_, archiver, selPaths[0]);
+            break;
+        case kCmdCompressArchive:
+            if (!selPaths.empty()) ExecuteCompressArchive(hwnd_, archiver, selPaths, CurrentPath());
+            break;
         case kCmdCopy: if (cb.action) cb.action(this, FileAction::Copy); break;
         case kCmdPaste: if (cb.action) cb.action(this, FileAction::Paste); break;
         case kCmdRename: if (cb.action) cb.action(this, FileAction::Rename); break;
         case kCmdDelete:
             if (cb.action) cb.action(this, GetKeyState(VK_SHIFT) < 0 ? FileAction::PermanentDelete : FileAction::Delete);
             break;
-        case kCmdBookmarkSel: AddSelectedBookmarks(); break;
-        case kCmdBookmarkCur: AddCurrentBookmark(); break;
         case kCmdViewDetails: SetModeOfSelected(ViewMode::Details); break;
         case kCmdViewLarge: SetModeOfSelected(ViewMode::LargeIcons); break;
         case kCmdViewMedium: SetModeOfSelected(ViewMode::MediumIcons); break;

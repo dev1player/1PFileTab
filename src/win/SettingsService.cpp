@@ -67,14 +67,6 @@ SettingsService::SettingsService() {
         // 최초 실행: 윈도우 표시 언어가 한국어가 아니면 영어로 시작한다.
         if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_KOREAN) state.language = UiLanguage::English;
     }
-    if (!existed || !loadWarning.empty()) {
-        for (const std::wstring& p : {KnownFolder(FOLDERID_Profile), KnownFolder(FOLDERID_Documents)}) {
-            if (p.empty() || !IsDirectoryPath(p)) continue;
-            std::wstring trimmed = p;
-            while (!trimmed.empty() && trimmed.back() == L'\\') trimmed.pop_back();
-            state.bookmarks.push_back({path::FileName(trimmed), p});
-        }
-    }
 }
 
 bool SettingsService::AddBookmark(const std::wstring& pathIn, std::wstring* error) {

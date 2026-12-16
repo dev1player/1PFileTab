@@ -185,7 +185,7 @@ void FileView::ComputeLayout() {
     fullH_ = rc.bottom;
     ch_ = std::max(0, fullH_ - (Finding() ? ui::S(36) : 0));
     m_.rowH = std::max({ui::FitHeight(FontElement::Name, 30), ui::FitHeight(FontElement::Size, 30), ui::FitHeight(FontElement::Date, 30)});
-    m_.headerH = SettingsService::Get().state.showDetailsHeader ? ui::FitHeight(FontElement::Header, 18) : 0;
+    m_.headerH = SettingsService::Get().state.showDetailsHeader ? ui::FitHeight(FontElement::Header, 14) : 0; //열제목 높이
     m_.nameIcon = ui::S(20);
     m_.iconPx = mode_ == ViewMode::LargeIcons ? 128 : 64;   // 실제 화면 픽셀 기준(WPF 버전과 같은 규칙)
     const IconMargins& mg = SettingsService::Get().Margins(mode_);

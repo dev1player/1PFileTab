@@ -67,7 +67,7 @@ enum class FontElement : int { Tab, Address, Bookmark, Header, Name, Size, Date,
 constexpr int kFontElementCount = static_cast<int>(FontElement::Count);
 struct FontSetting {
     std::wstring face = L"Segoe UI";
-    int size = 12;
+    int size = 11;
 };
 const wchar_t* FontElementLabel(FontElement e);   // 화면에 보이는 이름(탭바, 주소표시줄, ...)
 FontSetting DefaultFont(FontElement e);
@@ -89,12 +89,12 @@ struct AppSettings {
     std::optional<double> rightPaneWidth;
     bool isMaximized = false;
     bool darkMode = false;
-    bool showBookmarkBar = true;                       // 북마크 줄 표시
+    bool showBookmarkBar = false;                      // 북마크 줄 표시
     bool showDetailsHeader = true;                     // 자세히 모드일 때 열 제목 표시
     bool showDetailsHeaderText = true;                 // 자세히 모드일 때 열 텍스트 표시
     bool autoFitFontUi = false;                        // 글꼴 크기에 맞춰 줄 높이를 자동 조절
     UiLanguage language = UiLanguage::Korean;
-    DateFormat dateFormat = DateFormat::Full;          // 기본: 2000-01-01 20:00
+    DateFormat dateFormat = DateFormat::SlashFull;     // 기본: 00/01/01 20:00
     std::vector<FontSetting> fonts = DefaultFonts();   // FontElement 순서, 항상 kFontElementCount 개
 };
 

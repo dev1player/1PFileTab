@@ -25,7 +25,7 @@ const wchar_t* const kKoreanTitleTips[] = {L"메뉴", L"설정", L"좌우 분할
 const wchar_t* const kEnglishTitleTips[] = {L"Menu", L"Settings", L"Split panes (F6)", L"View mode"};
 
 enum : UINT {
-    kMnNewTab = 1, kMnViewDetails, kMnViewLarge, kMnViewMedium, kMnSettings, kMnFind, kMnExit
+    kMnNewTab = 1, kMnViewDetails, kMnViewLarge, kMnViewMedium, kMnBookmarkBar, kMnSettings, kMnFind, kMnExit
 };
 
 HPEN MakePen(COLORREF c, int w) { return CreatePen(PS_SOLID, std::max(1, w), c); }
@@ -382,7 +382,7 @@ void MainWindow::ToggleBookmarkBar() {
     left_->OnBookmarkBarToggled();
     right_->OnBookmarkBarToggled();
     std::wstring err;
-    SettingsService::Get().Save(&err);
+    if (!SettingsService::Get().Save(&err)) ui::ShowError(hwnd_, L"설정을 저장하지 못했습니다: " + err);
 }
 
 void MainWindow::OpenSettings() {
@@ -513,6 +513,7 @@ void MainWindow::ShowMainMenu() {
     HMENU menu = CreatePopupMenu();
     AppendLocalizedMenuW(menu, MF_STRING, kMnNewTab, L"새 탭\tCtrl+T");
     AppendLocalizedMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(BuildViewModeMenu(tab ? tab->Mode() : ViewMode::Details)), L"보기 모드");
+    AppendLocalizedMenuW(menu, MF_STRING | (SettingsService::Get().state.showBookmarkBar ? MF_CHECKED : 0), kMnBookmarkBar, L"북마크바 표시");
     AppendLocalizedMenuW(menu, MF_STRING, kMnSettings, L"설정");
     AppendLocalizedMenuW(menu, MF_STRING, kMnFind, L"찾기\tCtrl+F");
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -529,6 +530,7 @@ void MainWindow::ShowMainMenu() {
         case kMnViewDetails:
         case kMnViewLarge:
         case kMnViewMedium: ApplyViewMode(static_cast<int>(cmd - kMnViewDetails)); break;
+        case kMnBookmarkBar: ToggleBookmarkBar(); break;
         case kMnSettings: OpenSettings(); break;
         case kMnFind: ActivePane()->OpenFind(); break;
         case kMnExit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;

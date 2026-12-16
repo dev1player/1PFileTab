@@ -52,7 +52,8 @@ const wchar_t* FontElementLabel(FontElement e) {
 
 FontSetting DefaultFont(FontElement e) {
     FontSetting f;
-    f.size = (e == FontElement::Header || e == FontElement::Status) ? 10 : 12;
+    if (e == FontElement::Bookmark) f.size = 10;
+    else if (e == FontElement::Header || e == FontElement::Status) f.size = 9;
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) && ncm.lfMessageFont.lfFaceName[0] != L'\0') {
@@ -227,7 +228,7 @@ AppSettings ParseSettings(std::string_view text) {
                 if (!name.empty() && name.size() < 32) s.fonts[static_cast<size_t>(i)].face = name;
             }
             if (const Json* sz = f->Find("Size"); sz && sz->IsNumber())
-                s.fonts[static_cast<size_t>(i)].size = std::clamp(sz->AsInt(12), 6, 40);
+                s.fonts[static_cast<size_t>(i)].size = std::clamp(sz->AsInt(s.fonts[static_cast<size_t>(i)].size), 6, 40);
         }
     }
     return s;
