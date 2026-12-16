@@ -460,6 +460,9 @@ PaneView* PaneView::Create(HWND parent) {
         scb.onSearch = [pane](const TabSearchState& st) { pane->ExecuteSearch(st); };
         scb.onCancel = [pane]() { pane->CancelSearch(); };
         scb.onClose = [pane]() { pane->CloseFind(); };
+        scb.onTextChanged = [pane](const std::wstring& text) {
+            if (pane->files_) pane->files_->SetLiveFind(text);   // 입력하는 대로 본문에 강조
+        };
         pane->searchBar_.reset(SearchBar::Create(pane->hwnd_, std::move(scb)));
         if (pane->searchBar_) ShowWindow(pane->searchBar_->hwnd(), SW_HIDE);
     }
@@ -697,6 +700,7 @@ void PaneView::CloseFind() {
     if (!tab) return;
     if (tab->IsSearchActive()) tab->CancelSearch();   // 닫으면 검색 결과 목록도 원래 폴더로 되돌린다
     tab->findOpen = false;
+    if (files_) files_->ClearLiveFind();
     SyncFind();
     FocusFiles();
 }
