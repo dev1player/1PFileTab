@@ -619,6 +619,13 @@ void PaneView::CloseTab(std::shared_ptr<FolderTab> tab) {
 void PaneView::SelectTab(int index, bool force) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
     if (index == selected_ && !force) return;
+    if (index != selected_) {
+        if (auto prev = SelectedTab(); prev && prev->findOpen) {
+            if (prev->IsSearchActive()) prev->CancelSearch();
+            prev->findOpen = false;
+            if (files_) files_->ClearLiveFind();
+        }
+    }
     ExitAddress();
     selected_ = index;
     auto tab = tabs_[static_cast<size_t>(index)];
@@ -698,11 +705,12 @@ void PaneView::OpenFind() {
 void PaneView::CloseFind() {
     auto tab = SelectedTab();
     if (!tab) return;
+    const bool hadFocus = IsFindFocused();
     if (tab->IsSearchActive()) tab->CancelSearch();   // 닫으면 검색 결과 목록도 원래 폴더로 되돌린다
     tab->findOpen = false;
     if (files_) files_->ClearLiveFind();
     SyncFind();
-    FocusFiles();
+    if (hadFocus) FocusFiles();
 }
 
 void PaneView::ToggleFind() {

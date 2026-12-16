@@ -233,7 +233,10 @@ namespace ft {
             if (bar_) {
                 bar_->OnPopupClosed();
                 bar_->SetState(state_);
-                if (triggerSearch) bar_->CommitSearch();
+                if (triggerSearch) {
+                    bar_->Focus();
+                    bar_->CommitSearch();
+                }
             }
         }
 
@@ -349,8 +352,11 @@ namespace ft {
                 if (wParam == VK_RETURN || wParam == VK_ESCAPE) return 0;
                 break;
             case WM_SETFOCUS:
+                InvalidateRect(self->hwnd_, nullptr, FALSE);
+                break;
             case WM_KILLFOCUS:
                 InvalidateRect(self->hwnd_, nullptr, FALSE);
+                PostMessageW(self->hwnd_, kMsgCheckFocus, 0, 0);
                 break;
             case WM_NCDESTROY:
                 RemoveWindowSubclass(hwnd, &SearchBar::EditProc, uIdSubclass);
@@ -377,6 +383,20 @@ namespace ft {
         case WM_SETFOCUS:
             if (edit_) SetFocus(edit_);
             return 0;
+        case kMsgCheckFocus: {
+            if (!IsWindowVisible(hwnd_)) return 0;
+            if (popup_ && IsWindow(popup_)) {
+                HWND activeWnd = GetActiveWindow();
+                HWND focusWnd = GetFocus();
+                if (activeWnd == popup_ || (focusWnd && (focusWnd == popup_ || IsChild(popup_, focusWnd)))) {
+                    return 0;
+                }
+            }
+            if (!ContainsFocus() && cb_.onClose) {
+                cb_.onClose();
+            }
+            return 0;
+        }
         case WM_CTLCOLOREDIT: {
             HDC dc = reinterpret_cast<HDC>(wParam);
             RebuildEditBrush();
@@ -601,6 +621,7 @@ namespace ft {
     void SearchBar::OnPopupClosed() {
         popup_ = nullptr;
         popupClosedTick_ = GetTickCount64();
+        if (hwnd_) PostMessageW(hwnd_, kMsgCheckFocus, 0, 0);
     }
 
     void SearchBar::ApplyTheme() {

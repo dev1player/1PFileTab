@@ -33,6 +33,7 @@ namespace ft {
         friend class FilterPopup;
 
     private:
+        static constexpr UINT kMsgCheckFocus = WM_APP + 1;
         SearchBar() = default;
         static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
         static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);

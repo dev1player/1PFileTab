@@ -1093,7 +1093,7 @@ void FileView::SetLiveFind(const std::wstring& text) {
 void FileView::ClearLiveFind() {
     if (!liveFind_) return;
     liveFind_ = false;
-    EndFind(true);
+    EndFind(false);
 }
 
 void FileView::FindStep(bool reverse) {

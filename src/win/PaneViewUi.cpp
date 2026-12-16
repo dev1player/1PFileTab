@@ -551,6 +551,7 @@ void PaneView::Paint() {
 
 void PaneView::OnLButtonDown(int x, int y) {
     if (cb.activated) cb.activated(this);
+    if (IsFindVisible()) CloseFind();
     Hit h = HitTestPane(x, y);
     if (h.kind == HitKind::Address) {
         EditAddress();
