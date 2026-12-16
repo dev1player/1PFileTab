@@ -43,10 +43,6 @@ public:
     bool HandleFindKey(WPARAM key);
     void Focus();
     void RepaintNow();
-    // Ctrl+F 검색 상자의 입력을 본문에 반영: 2글자 이상이면 일치하는 이름을 강조하고 Tab 으로 옮겨 다닌다
-    void SetLiveFind(const std::wstring& text);
-    void ClearLiveFind();
-    void FindStep(bool reverse);
     void FitColumns();   // 한 번만: 크기·날짜 열을 글자에 맞추고 나머지를 이름 열로
     std::wstring FullPath(const FileEntry& e) const;
     void HandleDroppedFiles(const std::vector<std::wstring>& paths, int targetItemIdx, DWORD keyState);
@@ -103,10 +99,6 @@ private:
     void PaintFindBar(HDC dc);
     void DrawFindName(HDC dc, int index, const std::wstring& name, RECT rc, UINT flags);
     bool Finding() const { return findActive_; }
-    std::wstring Query() const { return typeBuf_ + composing_; }   // 확정된 글자 + IME 조합 중인 글자
-    void BeginTypeSession(DWORD now);
-    void OnComposition(const std::wstring& comp);        // IME 조합 문자열이 바뀜(한글 입력 중)
-    void RefreshFindMatches();                           // 포커스는 옮기지 않고 일치 목록만 다시 만든다
     void OnWheel(int delta);
     void UpdateTooltipText(NMTTDISPINFOW* info);
 
@@ -145,9 +137,6 @@ private:
     std::wstring tipText_;
 
     std::wstring typeBuf_;
-    std::wstring composing_;     // IME 가 조합 중인 글자(아직 확정 전)
-    bool liveFind_ = false;      // 검색 상자 입력으로 찾기 중
-    bool typeSession_ = false;   // 첫 글자를 입력한 뒤 검색 입력이 이어지는 중
     bool findActive_ = false;
     DWORD firstCharTick_ = 0;
     std::vector<int> findMatches_;

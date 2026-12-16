@@ -787,11 +787,6 @@ void PaneView::OnRButtonUp(int x, int y) {
 // ======================= 주소 입력 =======================
 
 bool PaneView::HandleTabKey() {
-    // 검색 상자에 입력 중이면 Tab / Shift+Tab 으로 일치하는 항목 사이를 이동한다.
-    if (IsFindFocused()) {
-        FindStep(GetKeyState(VK_SHIFT) < 0);
-        return true;
-    }
     // 주소 입력 중이면 입력을 확정하고(이동은 비동기로 진행) 곧바로 파일 목록으로 포커스를 넘긴다.
     // 이동이 끝나기를 기다리지 않으므로, 입력 후 이동한 직후에 Tab 을 눌러도 포커스가 파일 목록으로 간다.
     if (editing_ && GetFocus() == edit_) {
