@@ -3,6 +3,9 @@
 **1P FileTab**은 가볍고 빠른 Windows용 탭 기반 듀얼 패널 파일 관리자입니다.  
 순수 C++20 / Win32 API로 개발되어 별도의 런타임 없이 단일 실행 파일(`1PFileTab.exe`)로 동작합니다.
 
+<img width="733" height="555" alt="스크린샷 2026-12-17 232057" src="https://github.com/user-attachments/assets/f216eb60-7474-438c-91b4-abee303a0356" />
+
+
 ---
 
 ## 주요 기능
