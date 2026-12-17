@@ -404,6 +404,26 @@ std::vector<FileEntry> FileView::SelectedEntries() const {
     return result;
 }
 
+std::wstring FileView::NextSurvivingNameAfterDelete() const {
+    if (!items_) return {};
+    const int n = std::min(static_cast<int>(items_->size()), static_cast<int>(sel_.size()));
+    int lastSel = -1;
+    for (int i = n - 1; i >= 0; --i) {
+        if (sel_[static_cast<size_t>(i)]) {
+            lastSel = i;
+            break;
+        }
+    }
+    if (lastSel < 0) return {};
+    for (int i = lastSel + 1; i < n; ++i) {
+        if (!sel_[static_cast<size_t>(i)]) return (*items_)[static_cast<size_t>(i)].name;
+    }
+    for (int i = lastSel - 1; i >= 0; --i) {
+        if (!sel_[static_cast<size_t>(i)]) return (*items_)[static_cast<size_t>(i)].name;
+    }
+    return {};
+}
+
 std::wstring FileView::FirstSelectedName() const {
     const size_t count = std::min(items_ ? items_->size() : 0, sel_.size());
     for (size_t i = 0; i < count; ++i)
@@ -653,6 +673,15 @@ void FileView::Paint() {
         IntersectClipRect(memDc_, 0, mode_ == ViewMode::Details ? m_.headerH : 0, std::max(0, contentRight), ch_);
         if (mode_ == ViewMode::Details) PaintDetails(memDc_, frame);
         else PaintTiles(memDc_, frame);
+        if (marqueeActive_) {
+            int sx = marqueeStart_.x;
+            int sy = marqueeStart_.y - scrollY_;
+            RECT mr{std::min<LONG>(sx, marqueeCur_.x), std::min<LONG>(sy, marqueeCur_.y),
+                    std::max<LONG>(sx, marqueeCur_.x), std::max<LONG>(sy, marqueeCur_.y)};
+            HBRUSH br = CreateSolidBrush(ui::kAccent);
+            FrameRect(memDc_, &mr, br);
+            DeleteObject(br);
+        }
         RestoreDC(memDc_, clip);
 
         // 헤더(Details 모드이면서 열제목 표시가 켜진 경우 스크롤 영역 밖에서 전체 너비로 그린다)
@@ -861,6 +890,11 @@ void FileView::OnLButtonDown(int x, int y, WPARAM keys) {
             ClearSelection();
             NotifySelection();
         }
+        marqueePending_ = true;
+        marqueeStart_ = {x, y + scrollY_};
+        marqueeCur_ = {x, y};
+        marqueeBaseSel_ = sel_;
+        SetCapture(hwnd_);
         return;
     }
     if (shift) {
@@ -900,6 +934,43 @@ void FileView::OnMouseMove(int x, int y, WPARAM keys) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
+    if (marqueePending_ && (keys & MK_LBUTTON)) {
+        if (std::abs(x - marqueeStart_.x) >= GetSystemMetrics(SM_CXDRAG) ||
+            std::abs(y - (marqueeStart_.y - scrollY_)) >= GetSystemMetrics(SM_CYDRAG)) {
+            marqueePending_ = false;
+            marqueeActive_ = true;
+        }
+    }
+    if (marqueeActive_ && (keys & MK_LBUTTON)) {
+        marqueeCur_ = {x, y};
+        int sx = marqueeStart_.x;
+        int sy = marqueeStart_.y - scrollY_;
+        RECT mr{std::min<LONG>(sx, x), std::min<LONG>(sy, y), std::max<LONG>(sx, x), std::max<LONG>(sy, y)};
+        const bool ctrl = (keys & MK_CONTROL) != 0;
+        const bool shift = (keys & MK_SHIFT) != 0;
+        const int n = ItemCount();
+        selCount_ = 0;
+        int firstHit = -1;
+        for (int i = 0; i < n; ++i) {
+            RECT ir = ItemRect(i);
+            RECT inter{};
+            bool hit = IntersectRect(&inter, &mr, &ir) != 0;
+            bool base = static_cast<size_t>(i) < marqueeBaseSel_.size() && marqueeBaseSel_[static_cast<size_t>(i)] != 0;
+            bool selected = ctrl ? (base != hit) : (shift ? (base || hit) : hit);
+            sel_[static_cast<size_t>(i)] = selected ? 1 : 0;
+            if (selected) {
+                ++selCount_;
+                if (firstHit < 0) firstHit = i;
+            }
+        }
+        if (firstHit >= 0 && (focus_ < 0 || !sel_[static_cast<size_t>(focus_)])) {
+            focus_ = firstHit;
+            anchor_ = firstHit;
+        }
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        NotifySelection();
+        return;
+    }
     if (dragCandidate_ && (keys & MK_LBUTTON)) {
         if (std::abs(x - downPt_.x) >= GetSystemMetrics(SM_CXDRAG) || std::abs(y - downPt_.y) >= GetSystemMetrics(SM_CYDRAG)) {
             dragCandidate_ = false;
@@ -923,10 +994,18 @@ void FileView::OnLButtonUp(int x, int y) {
     const bool wasThumb = draggingThumb_;
     const int wasResizing = resizingCol_;
     const int wasHeader = headerDown_;
+    const bool wasMarquee = marqueePending_ || marqueeActive_;
     if (GetCapture() == hwnd_) ReleaseCapture();
     draggingThumb_ = false;
     resizingCol_ = 0;
     headerDown_ = -1;
+    marqueePending_ = false;
+    marqueeActive_ = false;
+    marqueeBaseSel_.clear();
+    if (wasMarquee) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
     if (wasThumb) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -1323,6 +1402,12 @@ LRESULT FileView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 resizingCol_ = 0;
                 headerDown_ = -1;
                 draggingThumb_ = false;
+                if (marqueePending_ || marqueeActive_) {
+                    marqueePending_ = false;
+                    marqueeActive_ = false;
+                    marqueeBaseSel_.clear();
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                }
             }
             return 0;
         case WM_RBUTTONDOWN: {

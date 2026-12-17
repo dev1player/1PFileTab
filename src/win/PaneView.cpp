@@ -13,7 +13,7 @@ const wchar_t* kPaneClass = L"1PFileTabPane";
 constexpr UINT_PTR kRefreshTimer = 1;
 
 enum Cmd : UINT {
-    kCmdOpen = 1, kCmdNewFolder, kCmdCopy, kCmdPaste, kCmdRename, kCmdDelete,
+    kCmdOpen = 1, kCmdNewFolder, kCmdOpenTerminal, kCmdCopy, kCmdPaste, kCmdRename, kCmdDelete,
     kCmdExtractToFolder = 10, kCmdCompressArchive,
     kCmdViewDetails = 20, kCmdViewLarge, kCmdViewMedium, kCmdRefresh, kCmdCloseTab = 40, kCmdBmEdit = 50, kCmdBmDelete,
     kCmdGroupEdit = 60, kCmdGroupDelete
@@ -1157,6 +1157,8 @@ void PaneView::ShowFilesMenu(POINT screen) {
     auto flag = [](bool enabled) { return static_cast<UINT>(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED)); };
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdOpen, L"열기");
     AppendLocalizedMenuW(menu, MF_STRING, kCmdNewFolder, L"새 폴더");
+    std::wstring termDir = (entries.size() == 1 && entries[0].IsDir() && !selPaths.empty()) ? selPaths[0] : CurrentPath();
+    AppendLocalizedMenuW(menu, flag(!termDir.empty() && !path::IsThisPc(termDir)), kCmdOpenTerminal, L"터미널에서 열기");
 
     ArchiverInfo archiver = DetectPrimaryArchiver();
     if (!entries.empty() && !selPaths.empty() && archiver.kind != ArchiverKind::None) {
@@ -1190,6 +1192,16 @@ void PaneView::ShowFilesMenu(POINT screen) {
     switch (cmd) {
         case kCmdOpen: if (cb.action) cb.action(this, FileAction::Open); break;
         case kCmdNewFolder: CreateFolder(); break;
+        case kCmdOpenTerminal: {
+            if (!termDir.empty() && !path::IsThisPc(termDir)) {
+                std::wstring params = L"-d \"" + termDir + L"\"";
+                HINSTANCE res = ShellExecuteW(hwnd_, L"open", L"wt.exe", params.c_str(), termDir.c_str(), SW_SHOWNORMAL);
+                if (reinterpret_cast<INT_PTR>(res) <= 32) {
+                    ShellExecuteW(hwnd_, L"open", L"cmd.exe", nullptr, termDir.c_str(), SW_SHOWNORMAL);
+                }
+            }
+            break;
+        }
         case kCmdExtractToFolder:
             if (selPaths.size() == 1) ExecuteExtractToFolder(hwnd_, archiver, selPaths[0]);
             break;
@@ -1230,10 +1242,18 @@ void PaneView::FvSortRequested(SortKey key) {
 
 void PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) {
     if (paths.empty() || targetDir.empty()) return;
+    std::vector<std::wstring> filtered;
+    filtered.reserve(paths.size());
+    for (const auto& p : paths) {
+        if (!EqualsNoCase(path::Parent(p), targetDir)) {
+            filtered.push_back(p);
+        }
+    }
+    if (filtered.empty()) return;
     if (isMove) {
-        RunMove(paths, targetDir, hwnd_);
+        RunMove(filtered, targetDir, hwnd_);
     } else {
-        RunCopy(paths, targetDir, hwnd_);
+        RunCopy(filtered, targetDir, hwnd_);
     }
 }
 

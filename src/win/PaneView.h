@@ -56,6 +56,7 @@ public:
     bool HandleTabKey();
     bool IsFileViewFocused() const { return files_ && files_->HasFocus(); }
     void FocusFiles() { if (files_) files_->Focus(); }
+    std::wstring NextSurvivingNameAfterDelete() const { return files_ ? files_->NextSurvivingNameAfterDelete() : std::wstring{}; }
     void ApplyDpi();               // DPI·여백 설정 변경 반영
     void ApplyTheme();
     void OnBookmarkBarToggled();

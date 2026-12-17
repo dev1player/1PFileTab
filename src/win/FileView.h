@@ -35,6 +35,7 @@ public:
     void ApplyMetrics();                                  // DPI·여백 설정이 바뀌었을 때
 
     int SelectedCount() const { return selCount_; }
+    std::wstring NextSurvivingNameAfterDelete() const;
     std::wstring FirstSelectedName() const;
     std::vector<FileEntry> SelectedEntries() const;
     std::vector<std::wstring> SelectedPaths() const;
@@ -134,6 +135,11 @@ private:
     bool dragCandidate_ = false;
     POINT downPt_{0, 0};
     bool draggingThumb_ = false;
+    bool marqueePending_ = false;
+    bool marqueeActive_ = false;
+    POINT marqueeStart_{0, 0};     // 콘텐츠 좌표(x, y + scrollY_)
+    POINT marqueeCur_{0, 0};       // 클라이언트 좌표
+    std::vector<char> marqueeBaseSel_;
     int dragStartY_ = 0;
     int dragStartScroll_ = 0;
     int collapseTo_ = -1;       // 여러 항목 선택 중 클릭: 버튼을 뗄 때 이 항목만 선택

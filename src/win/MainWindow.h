@@ -55,6 +55,8 @@ private:
     PaneView* active_ = nullptr;
     bool dual_ = false;
     bool busy_ = false;
+    PaneView* postDeletePane_ = nullptr;
+    std::wstring postDeleteTargetName_;
     bool draggingSplitter_ = false;
     double leftFrac_ = 0.5;       // 좌우 분할 시 왼쪽 패널 비율
     UINT_PTR imageTimer_ = 0;

@@ -583,7 +583,12 @@ void MainWindow::RunAction(PaneView* pane, FileAction action) {
             text = L"선택한 " + count + L"개 항목을 삭제하시겠습니까?\n\n" + preview + L"\n\n휴지통을 우선 사용합니다. 사용할 수 없는 위치는 Windows에서 추가 확인합니다.";
             title = L"삭제 확인";
         }
-        if (ShowLocalizedMessageBoxW(hwnd_, text.c_str(), title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        if (ShowLocalizedMessageBoxW(hwnd_, text.c_str(), title, MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON1) != IDYES) {
+            if (active_) active_->FocusFiles();
+            return;
+        }
+        postDeletePane_ = active_;
+        postDeleteTargetName_ = active_ ? active_->NextSurvivingNameAfterDelete() : std::wstring{};
     } else if (action == FileAction::Rename) {
         if (selected.size() != 1 || path::IsThisPc(destination)) return;
         const FileEntry& e = selected[0];
@@ -609,6 +614,12 @@ void MainWindow::OnOperationDone(OpResult* raw) {
     busy_ = false;
     if (!result->ok && !result->error.empty()) ui::ShowError(hwnd_, result->error, L"파일 작업 실패");
     RefreshVisible();
+    if (postDeletePane_ && !postDeleteTargetName_.empty()) {
+        postDeletePane_->SelectAfterRefresh(postDeleteTargetName_);
+    }
+    postDeletePane_ = nullptr;
+    postDeleteTargetName_.clear();
+    if (active_) active_->FocusFiles();
 }
 
 void MainWindow::RefreshVisible() {
