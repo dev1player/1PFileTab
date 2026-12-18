@@ -19,7 +19,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "1P FileTab"
       VALUE "ProductName", "1P FileTab"
-      VALUE "FileVersion", "1.0.1.0"
+      VALUE "FileVersion", "1.0.2.0"
     END
   END
   BLOCK "VarFileInfo"

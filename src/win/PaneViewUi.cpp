@@ -563,6 +563,10 @@ void PaneView::OnLButtonDown(int x, int y) {
         tabDrag_ = h.index;
         tabDownX_ = x;
         tabDragging_ = false;
+    } else if (h.kind == HitKind::Bookmark) {
+        bookmarkDrag_ = h.index;
+        bookmarkDownX_ = x;
+        bookmarkDragging_ = false;
     }
     if (h.kind != HitKind::None) SetCapture(hwnd_);
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -576,6 +580,25 @@ void PaneView::OnMouseMove(int x, int y) {
         t.hwndTrack = hwnd_;
         TrackMouseEvent(&t);
         leaveTracked_ = true;
+    }
+    if (bookmarkDrag_ >= 0 && GetKeyState(VK_LBUTTON) < 0) {
+        if (!bookmarkDragging_ && std::abs(x - bookmarkDownX_) >= GetSystemMetrics(SM_CXDRAG)) bookmarkDragging_ = true;
+        if (bookmarkDragging_) {
+            EnsureBookmarkLayout();
+            int target = -1;
+            for (size_t i = 0; i < bmRects_.size(); ++i)
+                if (x >= bmRects_[i].left && x < bmRects_[i].right) { target = static_cast<int>(i); break; }
+            auto& marks = SettingsService::Get().state.bookmarks;
+            if (target >= 0 && target != bookmarkDrag_ && bookmarkDrag_ < static_cast<int>(marks.size()) && target < static_cast<int>(marks.size())) {
+                auto moved = std::move(marks[static_cast<size_t>(bookmarkDrag_)]);
+                marks.erase(marks.begin() + bookmarkDrag_);
+                marks.insert(marks.begin() + target, std::move(moved));
+                bookmarkDrag_ = target;
+                bmDirty_ = true;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+        }
+        return;
     }
     if (tabDrag_ >= 0 && GetKeyState(VK_LBUTTON) < 0) {
         if (!tabDragging_ && std::abs(x - tabDownX_) >= GetSystemMetrics(SM_CXDRAG)) tabDragging_ = true;
@@ -667,11 +690,19 @@ void PaneView::ShowTabListMenu() {
 }
 
 void PaneView::OnLButtonUp(int x, int y) {
-    const bool wasDrag = tabDragging_;
+    const bool wasDrag = tabDragging_ || bookmarkDragging_;
+    const bool wasBookmarkDrag = bookmarkDragging_;
     Hit was = pressed_;
     pressed_ = Hit{};
     tabDrag_ = -1;
     tabDragging_ = false;
+    bookmarkDrag_ = -1;
+    bookmarkDragging_ = false;
+    if (wasBookmarkDrag) {
+        std::wstring error;
+        if (!SettingsService::Get().Save(&error)) ui::ShowError(hwnd_, L"북마크 순서를 저장하지 못했습니다: " + error);
+        if (cb.bookmarksChanged) cb.bookmarksChanged();
+    }
     if (GetCapture() == hwnd_) ReleaseCapture();
     Hit now = HitTestPane(x, y);
     if (!wasDrag && was.kind != HitKind::None && was == now && was.kind != HitKind::Tab) Click(now);

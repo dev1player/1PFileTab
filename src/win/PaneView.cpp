@@ -15,7 +15,8 @@ constexpr UINT_PTR kRefreshTimer = 1;
 enum Cmd : UINT {
     kCmdOpen = 1, kCmdNewFolder, kCmdOpenTerminal, kCmdCopy, kCmdPaste, kCmdRename, kCmdDelete,
     kCmdExtractToFolder = 10, kCmdCompressArchive,
-    kCmdViewDetails = 20, kCmdViewLarge, kCmdViewMedium, kCmdRefresh, kCmdCloseTab = 40, kCmdBmEdit = 50, kCmdBmDelete,
+    kCmdRefresh = 30, kCmdCloseTab = 40, kCmdBmEdit = 50, kCmdBmDelete,
+    kCmdCut = 70, kCmdProperties, kCmdRunPowerShell,
     kCmdGroupEdit = 60, kCmdGroupDelete
 };
 
@@ -411,9 +412,18 @@ public:
             } else {
                 std::wstring dest = pane_->CurrentPath();
                 if (!dest.empty() && !path::IsThisPc(dest) && !paths.empty()) {
-                    if (keyState & MK_SHIFT) RunMove(paths, dest, pane_->hwnd());
+                    bool move = (keyState & MK_SHIFT) != 0;
+                    if (!move) {
+                        wchar_t dstVolume[MAX_PATH]{};
+                        move = GetVolumePathNameW(dest.c_str(), dstVolume, MAX_PATH) != FALSE;
+                        for (const auto& src : paths) {
+                            wchar_t srcVolume[MAX_PATH]{};
+                            if (!GetVolumePathNameW(src.c_str(), srcVolume, MAX_PATH) || _wcsicmp(srcVolume, dstVolume) != 0) { move = false; break; }
+                        }
+                    }
+                    if (move) RunMove(paths, dest, pane_->hwnd());
                     else RunCopy(paths, dest, pane_->hwnd());
-                    *effect = (keyState & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+                    *effect = move ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
                 }
             }
         }
@@ -424,7 +434,8 @@ public:
 private:
     DWORD Effect(DWORD keyState) const {
         if (!hasFiles_) return DROPEFFECT_NONE;
-        return (keyState & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        if (keyState & MK_SHIFT) return DROPEFFECT_MOVE;
+        return DROPEFFECT_COPY;
     }
 
     PaneView* pane_;
@@ -1152,7 +1163,6 @@ void PaneView::OnGroupMenuRightClick(int index) {
 void PaneView::ShowFilesMenu(POINT screen) {
     auto entries = SelectedEntries();
     auto selPaths = SelectedPaths();
-    auto tab = SelectedTab();
     HMENU menu = CreatePopupMenu();
     auto flag = [](bool enabled) { return static_cast<UINT>(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED)); };
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdOpen, L"열기");
@@ -1175,17 +1185,17 @@ void PaneView::ShowFilesMenu(POINT screen) {
 
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdCopy, L"복사\tCtrl+C");
+    AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdCut, L"잘라내기\tCtrl+X");
     AppendLocalizedMenuW(menu, flag(ClipboardHasFiles()), kCmdPaste, L"붙여넣기\tCtrl+V");
     AppendLocalizedMenuW(menu, flag(entries.size() == 1), kCmdRename, L"이름 바꾸기\tF2");
     AppendLocalizedMenuW(menu, flag(!entries.empty()), kCmdDelete, L"삭제\tDel");
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    HMENU view = CreatePopupMenu();
-    ViewMode mode = tab ? tab->Mode() : ViewMode::Details;
-    AppendLocalizedMenuW(view, MF_STRING | (mode == ViewMode::Details ? MF_CHECKED : 0), kCmdViewDetails, L"자세히");
-    AppendLocalizedMenuW(view, MF_STRING | (mode == ViewMode::LargeIcons ? MF_CHECKED : 0), kCmdViewLarge, L"큰 아이콘 (128px)");
-    AppendLocalizedMenuW(view, MF_STRING | (mode == ViewMode::MediumIcons ? MF_CHECKED : 0), kCmdViewMedium, L"보통 아이콘 (64px)");
-    AppendLocalizedMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"보기");
     AppendLocalizedMenuW(menu, MF_STRING, kCmdRefresh, L"새로 고침\tF5");
+    const bool oneFile = selPaths.size() == 1;
+    if (oneFile && EqualsNoCase(path::Extension(selPaths[0]), L".ps1"))
+        AppendLocalizedMenuW(menu, MF_STRING, kCmdRunPowerShell, L"PowerShell에서 실행");
+    AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendLocalizedMenuW(menu, flag(oneFile), kCmdProperties, L"속성\tAlt+Enter");
 
     UINT cmd = static_cast<UINT>(TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN, screen.x, screen.y, hwnd_, nullptr));
     DestroyMenu(menu);   // 하위 메뉴도 함께 삭제된다
@@ -1209,14 +1219,14 @@ void PaneView::ShowFilesMenu(POINT screen) {
             if (!selPaths.empty()) ExecuteCompressArchive(hwnd_, archiver, selPaths, CurrentPath());
             break;
         case kCmdCopy: if (cb.action) cb.action(this, FileAction::Copy); break;
+        case kCmdCut: if (cb.action) cb.action(this, FileAction::Cut); break;
         case kCmdPaste: if (cb.action) cb.action(this, FileAction::Paste); break;
         case kCmdRename: if (cb.action) cb.action(this, FileAction::Rename); break;
         case kCmdDelete:
             if (cb.action) cb.action(this, GetKeyState(VK_SHIFT) < 0 ? FileAction::PermanentDelete : FileAction::Delete);
             break;
-        case kCmdViewDetails: SetModeOfSelected(ViewMode::Details); break;
-        case kCmdViewLarge: SetModeOfSelected(ViewMode::LargeIcons); break;
-        case kCmdViewMedium: SetModeOfSelected(ViewMode::MediumIcons); break;
+        case kCmdRunPowerShell: if (selPaths.size() == 1) ShellExecuteW(hwnd_, L"open", L"powershell.exe", (L"-NoProfile -ExecutionPolicy Bypass -File \"" + selPaths[0] + L"\"").c_str(), CurrentPath().c_str(), SW_SHOWNORMAL); break;
+        case kCmdProperties: if (selPaths.size() == 1) { SHELLEXECUTEINFOW sei{}; sei.cbSize = sizeof(sei); sei.fMask = SEE_MASK_INVOKEIDLIST; sei.hwnd = hwnd_; sei.lpVerb = L"properties"; sei.lpFile = selPaths[0].c_str(); sei.nShow = SW_SHOWNORMAL; ShellExecuteExW(&sei); } break;
         case kCmdRefresh: Refresh(); break;
         default: break;
     }
@@ -1242,6 +1252,15 @@ void PaneView::FvSortRequested(SortKey key) {
 
 void PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) {
     if (paths.empty() || targetDir.empty()) return;
+    if (!isMove) {
+        wchar_t dstVolume[MAX_PATH]{};
+        bool sameVolume = GetVolumePathNameW(targetDir.c_str(), dstVolume, MAX_PATH) != FALSE;
+        for (const auto& src : paths) {
+            wchar_t srcVolume[MAX_PATH]{};
+            if (!GetVolumePathNameW(src.c_str(), srcVolume, MAX_PATH) || _wcsicmp(srcVolume, dstVolume) != 0) { sameVolume = false; break; }
+        }
+        isMove = sameVolume;
+    }
     std::vector<std::wstring> filtered;
     filtered.reserve(paths.size());
     for (const auto& p : paths) {

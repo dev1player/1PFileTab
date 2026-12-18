@@ -194,6 +194,9 @@ private:
     int tabDrag_ = -1;
     int tabDownX_ = 0;
     bool tabDragging_ = false;
+    int bookmarkDrag_ = -1;
+    int bookmarkDownX_ = 0;
+    bool bookmarkDragging_ = false;
 
     // 그리기 자원
     HDC memDc_ = nullptr;

@@ -1,4 +1,4 @@
-#include "FsServices.h"
+﻿#include "FsServices.h"
 #include "core/QuickFind.h"
 
 #include "Workers.h"
@@ -488,7 +488,7 @@ bool OpenClipboardRetry(HWND owner) {
 }
 }  // namespace
 
-bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths) {
+bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths, bool cut) {
     if (paths.empty()) return false;
     size_t chars = 1;
     for (const auto& p : paths) chars += p.size() + 1;
@@ -520,7 +520,7 @@ bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths) {
         GlobalFree(effect);
         return false;
     }
-    *dropEffect = DROPEFFECT_COPY;
+    *dropEffect = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
     GlobalUnlock(effect);
 
     if (!OpenClipboardRetry(owner)) {
@@ -538,6 +538,17 @@ bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths) {
 }
 
 bool ClipboardHasFiles() { return IsClipboardFormatAvailable(CF_HDROP) != FALSE; }
+
+bool ClipboardFilesAreCut(HWND owner) {
+    static const UINT fmt = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+    if (!OpenClipboardRetry(owner)) return false;
+    DWORD effect = DROPEFFECT_COPY;
+    if (HANDLE h = GetClipboardData(fmt)) {
+        if (const DWORD* p = static_cast<const DWORD*>(GlobalLock(h))) { effect = *p; GlobalUnlock(h); }
+    }
+    CloseClipboard();
+    return (effect & DROPEFFECT_MOVE) != 0;
+}
 
 std::vector<std::wstring> ReadClipboardFiles(HWND owner) {
     std::vector<std::wstring> result;

@@ -559,8 +559,8 @@ void MainWindow::RunAction(PaneView* pane, FileAction action) {
         pane->OpenSelected();
         return;
     }
-    if (action == FileAction::Copy) {
-        if (!paths.empty()) CopyFilesToClipboard(hwnd_, paths);
+    if (action == FileAction::Copy || action == FileAction::Cut) {
+        if (!paths.empty()) CopyFilesToClipboard(hwnd_, paths, action == FileAction::Cut);
         return;
     }
     std::wstring newName;
@@ -601,7 +601,7 @@ void MainWindow::RunAction(PaneView* pane, FileAction action) {
 
     busy_ = true;
     switch (action) {
-        case FileAction::Paste: RunCopy(paths, destination, hwnd_); break;
+        case FileAction::Paste: if (ClipboardFilesAreCut(hwnd_)) RunMove(paths, destination, hwnd_); else RunCopy(paths, destination, hwnd_); break;
         case FileAction::Delete: RunDelete(paths, hwnd_, true); break;
         case FileAction::PermanentDelete: RunDelete(paths, hwnd_, false); break;
         case FileAction::Rename: RunRename(paths[0], newName, hwnd_); break;
@@ -763,8 +763,14 @@ bool MainWindow::HandleKey(WPARAM key) {
 
     // 아래 키는 파일 목록이 포커스를 가진 때만 처리한다(주소 입력 칸의 글 편집 등을 방해하지 않기 위함).
     if (!(left_->IsFileViewFocused() || right_->IsFileViewFocused())) return false;
+    if (key == VK_RETURN && alt && !ctrl && !shift) {
+        auto paths = pane->SelectedPaths();
+        if (paths.size() == 1) { SHELLEXECUTEINFOW sei{}; sei.cbSize = sizeof(sei); sei.fMask = SEE_MASK_INVOKEIDLIST; sei.hwnd = hwnd_; sei.lpVerb = L"properties"; sei.lpFile = paths[0].c_str(); sei.nShow = SW_SHOWNORMAL; ShellExecuteExW(&sei); }
+        return true;
+    }
     FileAction action;
     if (MatchShortcut(L"Ctrl+C", static_cast<unsigned int>(key), ctrl, alt, shift)) action = FileAction::Copy;
+    else if (MatchShortcut(L"Ctrl+X", static_cast<unsigned int>(key), ctrl, alt, shift)) action = FileAction::Cut;
     else if (MatchShortcut(L"Ctrl+V", static_cast<unsigned int>(key), ctrl, alt, shift)) action = FileAction::Paste;
     else if (MatchShortcut(L"Del", static_cast<unsigned int>(key), ctrl, alt, shift)) action = FileAction::Delete;
     else if (MatchShortcut(L"Shift+Del", static_cast<unsigned int>(key), ctrl, alt, shift)) action = FileAction::PermanentDelete;

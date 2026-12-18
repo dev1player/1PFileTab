@@ -1,4 +1,4 @@
-// 파일 시스템 서비스: 폴더 읽기, 변경 감시, Shell 파일 작업, 클립보드, 바로 가기, 드래그
+﻿// 파일 시스템 서비스: 폴더 읽기, 변경 감시, Shell 파일 작업, 클립보드, 바로 가기, 드래그
 #pragma once
 #include "Win.h"
 
@@ -43,7 +43,8 @@ void RunDelete(std::vector<std::wstring> paths, HWND owner, bool recycle);
 void RunRename(std::wstring path, std::wstring newName, HWND owner);
 
 // ---------------- 클립보드 ----------------
-bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths);   // 복사(Preferred DropEffect=COPY)
+bool CopyFilesToClipboard(HWND owner, const std::vector<std::wstring>& paths, bool cut = false);   // 복사/잘라내기(Preferred DropEffect)
+bool ClipboardFilesAreCut(HWND owner);
 bool ClipboardHasFiles();
 std::vector<std::wstring> ReadClipboardFiles(HWND owner);
 

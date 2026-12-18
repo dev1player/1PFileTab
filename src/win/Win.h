@@ -1,4 +1,4 @@
-// Windows 전용 공통 헤더: 시스템 헤더, 사용자 정의 메시지, 색상/DPI/글꼴, 그리기 도우미
+﻿// Windows 전용 공통 헤더: 시스템 헤더, 사용자 정의 메시지, 색상/DPI/글꼴, 그리기 도우미
 #pragma once
 
 #ifndef UNICODE
@@ -47,7 +47,7 @@ enum : UINT {
     WM_FT_OPDONE,                 // lParam = OpResult* (수신자가 소유)
 };
 
-enum class FileAction { Open, Copy, Paste, Delete, Rename, PermanentDelete };
+enum class FileAction { Open, Copy, Cut, Paste, Delete, Rename, PermanentDelete };
 
 struct OpResult {
     bool ok = false;
