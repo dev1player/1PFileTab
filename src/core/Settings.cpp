@@ -318,7 +318,8 @@ std::vector<ShortcutItem> DefaultShortcuts() {
         {"forward",     L"앞으로 이동",              L"Alt+Right"},
         {"bookmark",    L"현재 폴더 북마크",          L"Ctrl+D"},
         {"find",        L"찾기",                     L"Ctrl+F"},
-        {"bookmark_bar", L"북마크바 표시/숨김",        L"Ctrl+Shift+D"}
+        {"bookmark_bar", L"북마크바 표시/숨김",        L"Ctrl+Shift+D"},
+        {"switch_pane",  L"반대편 패널로 포커스 이동", L"Tab"}
     };
 }
 

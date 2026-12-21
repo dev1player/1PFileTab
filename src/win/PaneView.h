@@ -16,6 +16,7 @@ public:
         std::function<void(PaneView*)> activated;
         std::function<void(PaneView*)> applyColumnsToAllTabs;
         std::function<void(PaneView*, FileAction)> action;   // 열기/복사/붙여넣기/삭제/이름 바꾸기
+        std::function<void(PaneView*, const std::wstring&, const std::wstring&)> rename;
         std::function<void()> columnsChanged;               // 열 너비가 바뀜(다른 패널도 다시 그리기)
         std::function<void()> bookmarksChanged;              // 북마크가 바뀜(두 패널 모두 다시 그림)
     };
@@ -56,6 +57,8 @@ public:
     bool HandleTabKey();
     bool IsFileViewFocused() const { return files_ && files_->HasFocus(); }
     void FocusFiles() { if (files_) files_->Focus(); }
+    void BeginRename() { if (files_) files_->BeginRename(); }
+    bool IsRenaming() const { return files_ && files_->IsRenaming(); }
     std::wstring NextSurvivingNameAfterDelete() const { return files_ ? files_->NextSurvivingNameAfterDelete() : std::wstring{}; }
     void ApplyDpi();               // DPI·여백 설정 변경 반영
     void ApplyTheme();
@@ -67,6 +70,7 @@ public:
 
     // ---- 동작 ----
     void Refresh();
+    void RefreshAndSelect(const std::wstring& name);
     void EditAddress();
     void Up();
     void OpenSelected();
@@ -87,6 +91,7 @@ public:
     void FvSortRequested(SortKey key) override;
     void FvColumnsResized() override;
     void FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) override;
+    void FvRenameCommitted(const std::wstring& fullPath, const std::wstring& newName) override;
 
     // 드롭 대상에서 사용
     bool IsOverBookmarkRow(POINT clientPt) const;

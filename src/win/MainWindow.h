@@ -50,6 +50,7 @@ private:
     void ApplyViewMode(int index);
 
     HWND hwnd_ = nullptr;
+    HWND lastFocus_ = nullptr;
     HWND tip_ = nullptr;
     std::unique_ptr<PaneView> left_, right_;
     PaneView* active_ = nullptr;
@@ -57,6 +58,8 @@ private:
     bool busy_ = false;
     PaneView* postDeletePane_ = nullptr;
     std::wstring postDeleteTargetName_;
+    PaneView* postRenamePane_ = nullptr;
+    std::wstring postRenameTargetName_;
     bool draggingSplitter_ = false;
     double leftFrac_ = 0.5;       // 좌우 분할 시 왼쪽 패널 비율
     UINT_PTR imageTimer_ = 0;

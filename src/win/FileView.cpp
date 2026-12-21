@@ -153,6 +153,11 @@ FileView::~FileView() {
         dropTarget_->Release();
         dropTarget_ = nullptr;
     }
+    CancelRename();
+    if (renameBrush_) {
+        DeleteObject(renameBrush_);
+        renameBrush_ = nullptr;
+    }
     if (hwnd_) {
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         DestroyWindow(hwnd_);
@@ -205,6 +210,7 @@ void FileView::ComputeLayout() {
         ti.rect = rc;
         SendMessageW(tip_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
     }
+    PositionRenameEdit();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -234,7 +240,10 @@ void FileView::SetScroll(int y) {
     bool changed = clamped != scrollY_;
     scrollY_ = clamped;
     UpdateScrollBar();
-    if (changed) InvalidateRect(hwnd_, nullptr, FALSE);
+    if (changed) {
+        PositionRenameEdit();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 RECT FileView::ItemRect(int i) const {
@@ -532,6 +541,7 @@ void FileView::SaveStateToTab() {
 }
 
 void FileView::SetTab(std::shared_ptr<FolderTab> tab) {
+    CancelRename();
     EndFind(true);
     if (tab_) SaveStateToTab();
     tab_ = std::move(tab);
@@ -567,7 +577,10 @@ void FileView::SetTab(std::shared_ptr<FolderTab> tab) {
 
 void FileView::OnTabChanged(unsigned what) {
     if (!tab_) return;
-    if (what & (kChangeEntries | kChangeMode | kChangeSort)) EndFind(false);
+    if (what & (kChangeEntries | kChangeMode | kChangeSort)) {
+        CancelRename();
+        EndFind(false);
+    }
     if (what & kChangeMode) {
         mode_ = tab_->Mode();
         ComputeLayout();
@@ -777,7 +790,13 @@ void FileView::PaintDetails(HDC dc, uint64_t frame) {
             if (img) ImageService::Draw(dc, scratchDc_, *img, iconCell);
 
             RECT nameRc{iconCell.right + ui::S(8), y, nameW - ui::S(4), y + m_.rowH};
-            DrawFindName(dc, i, e.name, nameRc, textFlags);
+            if (renameEdit_ && i == renameIndex_) {
+                RECT er = RenameEditRect(i);
+                InflateRect(&er, 1, 1);
+                ui::FrameRectColor(dc, er, ui::kAccent);
+            } else {
+                DrawFindName(dc, i, e.name, nameRc, textFlags);
+            }
             if (!e.IsDir()) {
                 RECT sizeRc{nameW + ui::S(4), y, nameW + sizeW - ui::S(4), y + m_.rowH};
                 ui::DrawTextIn(dc, FormatSize(static_cast<int64_t>(e.size)), sizeRc, textFlags, ui::kText, ui::ElementFont(FontElement::Size));
@@ -829,7 +848,13 @@ void FileView::PaintTiles(HDC dc, uint64_t frame) {
             RECT textRc{x0 + (m_.tileW - textW) / 2, top + m_.iconPx + gap, x0 + (m_.tileW + textW) / 2, top + m_.iconPx + gap + textH};
             // 이름이 영역에 들어가면 가운데, 넘치면 왼쪽 정렬로 말줄임(WPF 버전과 같은 규칙)
             UINT align = ui::TextWidth(dc, e.name, ui::ElementFont(FontElement::Name)) <= textW ? DT_CENTER : DT_LEFT;
-            DrawFindName(dc, i, e.name, textRc, align | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (renameEdit_ && i == renameIndex_) {
+                RECT er = RenameEditRect(i);
+                InflateRect(&er, 1, 1);
+                ui::FrameRectColor(dc, er, ui::kAccent);
+            } else {
+                DrawFindName(dc, i, e.name, textRc, align | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
 
             if (focused && i == focus_) {
                 RECT fr = tile;
@@ -1346,9 +1371,193 @@ void FileView::UpdateTooltipText(NMTTDISPINFOW* info) {
     info->lpszText = const_cast<LPWSTR>(L"");
 }
 
+// ======================= 인라인 이름 바꾸기 =======================
+
+RECT FileView::RenameEditRect(int index) const {
+    if (index < 0 || index >= ItemCount()) return {};
+    if (mode_ == ViewMode::Details) {
+        int nameW, sizeW, modW;
+        ColumnLayout(nameW, sizeW, modW);
+        const int y = m_.headerH + index * m_.rowH - scrollY_;
+        const int left = ui::S(4) + m_.nameIcon + ui::S(6);
+        const int right = std::max(left + ui::S(40), nameW - ui::S(6));
+        const int editH = std::max(ui::S(18), std::min(m_.rowH - ui::S(4), ui::TextHeight(nullptr, ui::ElementFont(FontElement::Name)) + ui::S(4)));
+        const int top = y + (m_.rowH - editH) / 2;
+        return {left, top, right, top + editH};
+    }
+    const int row = index / cols_;
+    const int col = index % cols_;
+    const int x0 = col * m_.tileW;
+    const int y0 = row * m_.tileH - scrollY_;
+    const int textH = ui::TextHeight(nullptr, ui::ElementFont(FontElement::Name));
+    const int gap = ui::S(4);
+    const int contentH = m_.iconPx + gap + textH;
+    const int topIcon = y0 + (m_.tileH - contentH) / 2;
+    const int editW = std::max(ui::S(40), m_.tileW - ui::S(8));
+    const int editH = std::max(ui::S(18), textH + ui::S(4));
+    const int left = x0 + (m_.tileW - editW) / 2;
+    const int top = topIcon + m_.iconPx + gap - ui::S(2);
+    return {left, top, left + editW, top + editH};
+}
+
+void FileView::PositionRenameEdit() {
+    if (!renameEdit_ || renameIndex_ < 0 || renameIndex_ >= ItemCount()) return;
+    RECT rc = RenameEditRect(renameIndex_);
+    const bool visible = rc.bottom > (mode_ == ViewMode::Details ? m_.headerH : 0) && rc.top < ch_;
+    MoveWindow(renameEdit_, rc.left, rc.top, std::max(10, ui::RcW(rc)), std::max(10, ui::RcH(rc)), TRUE);
+    ShowWindow(renameEdit_, visible ? SW_SHOW : SW_HIDE);
+}
+
+LRESULT CALLBACK FileView::RenameEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
+    auto* self = reinterpret_cast<FileView*>(dwRefData);
+    if (self && hwnd == self->renameEdit_) {
+        switch (msg) {
+            case WM_KEYDOWN:
+                if (wParam == VK_RETURN) {
+                    self->FinishRename(true);
+                    return 0;
+                }
+                if (wParam == VK_ESCAPE) {
+                    self->FinishRename(false);
+                    return 0;
+                }
+                break;
+            case WM_CHAR:
+                if (wParam == VK_RETURN || wParam == VK_ESCAPE) return 0;
+                break;
+            case WM_KILLFOCUS:
+                if (!self->renameFinishing_) {
+                    self->FinishRename(true);
+                    return 0;
+                }
+                break;
+            case WM_NCDESTROY:
+                RemoveWindowSubclass(hwnd, &FileView::RenameEditProc, uIdSubclass);
+                break;
+            default:
+                break;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void FileView::BeginRename() {
+    if (!tab_ || !items_ || path::IsThisPc(dir_) || selCount_ != 1) return;
+    int idx = -1;
+    if (focus_ >= 0 && static_cast<size_t>(focus_) < sel_.size() && sel_[static_cast<size_t>(focus_)]) {
+        idx = focus_;
+    } else {
+        const size_t count = std::min(items_->size(), sel_.size());
+        for (size_t i = 0; i < count; ++i) {
+            if (sel_[i]) {
+                idx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    if (idx < 0 || idx >= ItemCount()) return;
+
+    CancelRename();
+    EndFind(false);
+
+    const FileEntry& entry = (*items_)[static_cast<size_t>(idx)];
+    renameIndex_ = idx;
+    renameOldName_ = entry.name;
+    renameOldPath_ = FullPath(entry);
+    renameFinishing_ = false;
+
+    EnsureVisible(idx);
+    RECT rc = RenameEditRect(idx);
+
+    DWORD style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL;
+    if (mode_ != ViewMode::Details) style |= ES_CENTER;
+
+    renameEdit_ = CreateWindowExW(0, L"EDIT", entry.name.c_str(), style,
+                                  rc.left, rc.top, std::max(10, ui::RcW(rc)), std::max(10, ui::RcH(rc)),
+                                  hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!renameEdit_) {
+        renameIndex_ = -1;
+        renameOldName_.clear();
+        renameOldPath_.clear();
+        return;
+    }
+
+    SendMessageW(renameEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(ui::ElementFont(FontElement::Name)), TRUE);
+    ui::ApplyWindowTheme(renameEdit_);
+    SetWindowSubclass(renameEdit_, &FileView::RenameEditProc, 201, reinterpret_cast<DWORD_PTR>(this));
+    SetFocus(renameEdit_);
+
+    int selEnd = entry.IsDir() ? -1 : static_cast<int>(path::StemOf(entry.name).size());
+    SendMessageW(renameEdit_, EM_SETSEL, 0, selEnd);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void FileView::FinishRename(bool commit) {
+    if (!renameEdit_ || renameFinishing_) return;
+    renameFinishing_ = true;
+
+    HWND edit = renameEdit_;
+    std::wstring oldName = renameOldName_;
+    std::wstring oldPath = renameOldPath_;
+
+    std::wstring newName;
+    if (commit) {
+        int len = GetWindowTextLengthW(edit);
+        newName.resize(static_cast<size_t>(len) + 1, L'\0');
+        GetWindowTextW(edit, newName.data(), len + 1);
+        newName.resize(static_cast<size_t>(len));
+        if (newName != oldName) {
+            std::wstring err = path::ValidateName(newName);
+            if (!err.empty()) {
+                ui::ShowError(hwnd_, err, L"이름 바꾸기");
+                if (renameEdit_ == edit && IsWindow(edit)) {
+                    renameFinishing_ = false;
+                    SetFocus(edit);
+                    SendMessageW(edit, EM_SETSEL, 0, -1);
+                }
+                return;
+            }
+        }
+    }
+
+    renameEdit_ = nullptr;
+    renameIndex_ = -1;
+    renameOldName_.clear();
+    renameOldPath_.clear();
+    DestroyWindow(edit);
+    renameFinishing_ = false;
+
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    if (GetFocus() == nullptr || GetFocus() == hwnd_) {
+        SetFocus(hwnd_);
+    }
+
+    if (commit && newName != oldName && host_) {
+        host_->FvRenameCommitted(oldPath, newName);
+    }
+}
+
+void FileView::CancelRename() {
+    if (!renameEdit_) return;
+    FinishRename(false);
+}
+
 LRESULT FileView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_ERASEBKGND: return 1;
+        case WM_CTLCOLOREDIT:
+            if (reinterpret_cast<HWND>(lParam) == renameEdit_) {
+                HDC dc = reinterpret_cast<HDC>(wParam);
+                if (!renameBrush_ || renameBrushColor_ != ui::kFieldBg) {
+                    if (renameBrush_) DeleteObject(renameBrush_);
+                    renameBrushColor_ = ui::kFieldBg;
+                    renameBrush_ = CreateSolidBrush(renameBrushColor_);
+                }
+                SetTextColor(dc, ui::kText);
+                SetBkColor(dc, ui::kFieldBg);
+                return reinterpret_cast<LRESULT>(renameBrush_);
+            }
+            break;
         case WM_PAINT: Paint(); return 0;
         case WM_SIZE: ComputeLayout(); return 0;
         case WM_GETDLGCODE: return DLGC_WANTARROWS | DLGC_WANTCHARS;

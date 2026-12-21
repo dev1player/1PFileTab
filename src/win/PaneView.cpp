@@ -828,6 +828,17 @@ void PaneView::Refresh() {
     if (auto t = SelectedTab()) t->Refresh();
 }
 
+void PaneView::RefreshAndSelect(const std::wstring& name) {
+    auto t = SelectedTab();
+    if (!t) return;
+    t->Refresh([this, name](bool ok) {
+        if (ok && !disposed_) {
+            SelectAfterRefresh(name);
+            FocusFiles();
+        }
+    });
+}
+
 // ======================= 동작 =======================
 
 void PaneView::NavigateSelected(const std::wstring& target) {
@@ -891,8 +902,10 @@ void PaneView::CreateFolder() {
         }
         return any ? std::wstring() : std::wstring(L"폴더 이름을 입력하세요.");
     };
-    if (!InputDialog(hwnd_, L"새 폴더", L"새 폴더 이름 ('\\' 로 구분하면 하위 폴더까지 만듭니다)", name, 0, static_cast<int>(name.size()), L"만들기", validate))
+    if (!InputDialog(hwnd_, L"새 폴더", L"새 폴더 이름 ('\\' 로 구분하면 하위 폴더까지 만듭니다)", name, 0, static_cast<int>(name.size()), L"만들기", validate)) {
+        FocusFiles();
         return;
+    }
     std::vector<std::wstring> segments;
     size_t pos = 0;
     while (pos <= name.size()) {
@@ -901,17 +914,24 @@ void PaneView::CreateFolder() {
         if (e > pos) segments.push_back(name.substr(pos, e - pos));
         pos = e + 1;
     }
-    if (segments.empty()) return;
+    if (segments.empty()) {
+        FocusFiles();
+        return;
+    }
     std::wstring target = tab->Path();
     for (const auto& s : segments) target = path::Combine(target, s);
     std::wstring error;
     if (!CreateDirectories(hwnd_, target, &error)) {
         if (!error.empty()) ui::ShowError(hwnd_, L"폴더를 만들 수 없습니다: " + error, L"새 폴더");
+        FocusFiles();
         return;
     }
     const std::wstring first = segments[0];
     tab->Refresh([this, first](bool ok) {
-        if (ok && !disposed_) SelectAfterRefresh(first);
+        if (ok && !disposed_) {
+            SelectAfterRefresh(first);
+            FocusFiles();
+        }
     });
 }
 
@@ -985,11 +1005,15 @@ void PaneView::EditBookmark(int index) {
     auto& settings = SettingsService::Get();
     if (index < 0 || index >= static_cast<int>(settings.state.bookmarks.size())) return;
     Bookmark copy = settings.state.bookmarks[static_cast<size_t>(index)];
-    if (!BookmarkDialog(hwnd_, copy)) return;
+    if (!BookmarkDialog(hwnd_, copy)) {
+        FocusFiles();
+        return;
+    }
     settings.state.bookmarks[static_cast<size_t>(index)] = copy;
     std::wstring error;
     if (!settings.Save(&error)) ui::ShowError(hwnd_, L"설정을 저장하지 못했습니다: " + error);
     if (cb.bookmarksChanged) cb.bookmarksChanged();
+    FocusFiles();
 }
 
 void PaneView::DeleteBookmark(int index) {
@@ -1105,7 +1129,10 @@ void PaneView::OnGroupMenuCommand(HMENU menu, int index) {
     if (index < 0) return;
     if (menu == groupMenu_) {
         if (index == 0) AddFolderGroupFromCurrent();
-        else if (index == 1) FolderGroupManagerDialog(GetAncestor(hwnd_, GA_ROOT));
+        else if (index == 1) {
+            FolderGroupManagerDialog(GetAncestor(hwnd_, GA_ROOT));
+            FocusFiles();
+        }
         return;
     }
     // 그룹의 하위 메뉴: 0 = 그룹 열기, 1 = 구분선, 2 이상 = 그룹에 속한 경로
@@ -1148,6 +1175,7 @@ void PaneView::OnGroupMenuRightClick(int index) {
             std::wstring error;
             if (!settings.Save(&error)) ui::ShowError(owner, L"설정을 저장하지 못했습니다: " + error);
         }
+        FocusFiles();
     } else if (cmd == kCmdGroupDelete) {
         if (ShowLocalizedMessageBoxW(owner, (L"폴더 그룹 '" + settings.state.folderGroups[gi].name + L"'을(를) 삭제하시겠습니까?").c_str(), L"폴더 그룹 삭제",
                         MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -1155,6 +1183,7 @@ void PaneView::OnGroupMenuRightClick(int index) {
             std::wstring error;
             if (!settings.Save(&error)) ui::ShowError(owner, L"설정을 저장하지 못했습니다: " + error);
         }
+        FocusFiles();
     }
 }
 
@@ -1199,6 +1228,10 @@ void PaneView::ShowFilesMenu(POINT screen) {
 
     UINT cmd = static_cast<UINT>(TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN, screen.x, screen.y, hwnd_, nullptr));
     DestroyMenu(menu);   // 하위 메뉴도 함께 삭제된다
+    if (cmd == 0) {
+        FocusFiles();
+        return;
+    }
     switch (cmd) {
         case kCmdOpen: if (cb.action) cb.action(this, FileAction::Open); break;
         case kCmdNewFolder: CreateFolder(); break;
@@ -1248,6 +1281,10 @@ void PaneView::FvSortRequested(SortKey key) {
     // 같은 열을 오름차순으로 보고 있을 때만 내림차순으로 바꾼다(WPF 버전과 같은 규칙)
     bool desc = tab->SortColumn() == key && !tab->SortDescending();
     tab->Sort(key, desc);
+}
+
+void PaneView::FvRenameCommitted(const std::wstring& fullPath, const std::wstring& newName) {
+    if (cb.rename) cb.rename(this, fullPath, newName);
 }
 
 void PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) {

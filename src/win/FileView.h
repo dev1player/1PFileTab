@@ -19,6 +19,7 @@ public:
         virtual void FvSortRequested(SortKey key) = 0;
         virtual void FvColumnsResized() {}               // 열 너비 조절이 끝남(설정 저장 후 호출)
         virtual void FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) = 0;
+        virtual void FvRenameCommitted(const std::wstring& fullPath, const std::wstring& newName) {}
     };
 
     static bool RegisterWindowClass(HINSTANCE instance);
@@ -51,11 +52,15 @@ public:
     void FitColumns();   // 한 번만: 크기·날짜 열을 글자에 맞추고 나머지를 이름 열로
     std::wstring FullPath(const FileEntry& e) const;
     void HandleDroppedFiles(const std::vector<std::wstring>& paths, int targetItemIdx, DWORD keyState);
+    void BeginRename();
+    bool IsRenaming() const { return renameEdit_ != nullptr; }
+    void CancelRename();
 
 private:
     friend class FileDropTarget;
     FileView() = default;
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK RenameEditProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     // 배치
@@ -110,6 +115,9 @@ private:
     void RefreshFindMatches();                           // 포커스는 옮기지 않고 일치 목록만 다시 만든다
     void OnWheel(int delta);
     void UpdateTooltipText(NMTTDISPINFOW* info);
+    RECT RenameEditRect(int index) const;
+    void PositionRenameEdit();
+    void FinishRename(bool commit);
 
     HWND hwnd_ = nullptr;
     HWND tip_ = nullptr;
@@ -168,6 +176,15 @@ private:
     int backW_ = 0, backH_ = 0;
     EpochPtr epoch_ = std::make_shared<std::atomic<uint64_t>>(0);
     IDropTarget* dropTarget_ = nullptr;
+
+    // 인라인 이름 바꾸기
+    HWND renameEdit_ = nullptr;
+    int renameIndex_ = -1;
+    std::wstring renameOldName_;
+    std::wstring renameOldPath_;
+    bool renameFinishing_ = false;
+    HBRUSH renameBrush_ = nullptr;
+    COLORREF renameBrushColor_ = CLR_INVALID;
 };
 
 }  // namespace ft

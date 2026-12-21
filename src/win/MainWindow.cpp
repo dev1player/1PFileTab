@@ -218,6 +218,13 @@ void MainWindow::CreateChildren() {
     for (PaneView* pane : {left_.get(), right_.get()}) {
         pane->cb.activated = [this](PaneView* p) { SetActive(p); };
         pane->cb.action = [this](PaneView* p, FileAction a) { RunAction(p, a); };
+        pane->cb.rename = [this](PaneView* p, const std::wstring& oldPath, const std::wstring& newName) {
+            if (busy_) return;
+            busy_ = true;
+            postRenamePane_ = p;
+            postRenameTargetName_ = newName;
+            RunRename(oldPath, newName, hwnd_);
+        };
         pane->cb.applyColumnsToAllTabs = [this](PaneView* source) {
             const auto current = source ? source->SelectedTab() : nullptr;
             if (!current) return;
@@ -591,12 +598,8 @@ void MainWindow::RunAction(PaneView* pane, FileAction action) {
         postDeleteTargetName_ = active_ ? active_->NextSurvivingNameAfterDelete() : std::wstring{};
     } else if (action == FileAction::Rename) {
         if (selected.size() != 1 || path::IsThisPc(destination)) return;
-        const FileEntry& e = selected[0];
-        newName = e.name;
-        int selEnd = e.IsDir() ? static_cast<int>(e.name.size()) : static_cast<int>(path::StemOf(e.name).size());
-        NameValidator validate = [](const std::wstring& n) { return path::ValidateName(n); };
-        if (!InputDialog(hwnd_, L"이름 바꾸기", L"새 이름 (확장자 포함)", newName, 0, selEnd, L"변경", validate)) return;
-        if (newName == e.name) return;
+        pane->BeginRename();
+        return;
     }
 
     busy_ = true;
@@ -613,6 +616,23 @@ void MainWindow::OnOperationDone(OpResult* raw) {
     std::unique_ptr<OpResult> result(raw);
     busy_ = false;
     if (!result->ok && !result->error.empty()) ui::ShowError(hwnd_, result->error, L"파일 작업 실패");
+
+    PaneView* renamePane = postRenamePane_;
+    std::wstring renameTarget = std::move(postRenameTargetName_);
+    postRenamePane_ = nullptr;
+    postRenameTargetName_.clear();
+
+    if (renamePane && !renameTarget.empty() && result->ok) {
+        renamePane->RefreshAndSelect(renameTarget);
+        if (dual_) {
+            PaneView* other = (renamePane == left_.get()) ? right_.get() : left_.get();
+            if (other) other->Refresh();
+        }
+        postDeletePane_ = nullptr;
+        postDeleteTargetName_.clear();
+        return;
+    }
+
     RefreshVisible();
     if (postDeletePane_ && !postDeleteTargetName_.empty()) {
         postDeletePane_->SelectAfterRefresh(postDeleteTargetName_);
@@ -674,6 +694,7 @@ bool MainWindow::OnClose() {
 bool MainWindow::PreTranslate(const MSG& m) {
     if (m.message != WM_KEYDOWN && m.message != WM_SYSKEYDOWN) return false;
     if (!hwnd_ || (m.hwnd != hwnd_ && !IsChild(hwnd_, m.hwnd))) return false;   // 대화상자 등 다른 창의 키는 건드리지 않는다
+    if ((left_ && left_->IsRenaming()) || (right_ && right_->IsRenaming())) return false;
     if (m.message == WM_KEYDOWN && ((left_ && left_->HandleFindKey(m.wParam)) || (right_ && right_->HandleFindKey(m.wParam)))) return true;
     return HandleKey(m.wParam);
 }
@@ -734,6 +755,15 @@ bool MainWindow::HandleKey(WPARAM key) {
     if (!ctrl && !alt && key == VK_TAB) {
         PaneView* focusedPane = PaneFromWindow(GetFocus());
         if (focusedPane && focusedPane->HandleTabKey()) return true;
+    }
+    if (matches("switch_pane", L"Tab")) {
+        if (dual_) {
+            PaneView* cur = PaneFromWindow(GetFocus());
+            if (!cur) cur = ActivePane();
+            PaneView* next = (cur == right_.get()) ? left_.get() : right_.get();
+            SetActive(next);
+        }
+        return true;
     }
     if (ctrl && !alt && key == VK_TAB) { pane->SelectNextTab(shift ? -1 : 1); return true; }
     if (matches("back", L"Alt+Left")) {
@@ -1011,6 +1041,22 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_FT_OPDONE: OnOperationDone(reinterpret_cast<OpResult*>(lParam)); return 0;
+        case WM_ACTIVATE: {
+            const int state = LOWORD(wParam);
+            if (state == WA_INACTIVE) {
+                HWND focused = GetFocus();
+                if (focused && (focused == hwnd_ || IsChild(hwnd_, focused))) {
+                    lastFocus_ = focused;
+                }
+            } else if (state == WA_ACTIVE) {
+                if (lastFocus_ && IsWindow(lastFocus_) && IsWindowVisible(lastFocus_) && IsWindowEnabled(lastFocus_)) {
+                    SetFocus(lastFocus_);
+                } else if (active_) {
+                    active_->FocusFiles();
+                }
+            }
+            return 0;
+        }
         case WM_CLOSE:
             if (OnClose()) DestroyWindow(hwnd_);
             return 0;

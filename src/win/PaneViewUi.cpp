@@ -832,10 +832,6 @@ bool PaneView::HandleTabKey() {
         FocusFiles();
         return true;
     }
-    if (files_ && files_->HasFocus()) {
-        EditAddress();
-        return true;
-    }
     return false;
 }
 
