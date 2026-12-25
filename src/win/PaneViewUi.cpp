@@ -80,16 +80,21 @@ void PaneView::Layout() {
     starBtn_ = {upBtn_.right, upBtn_.top, upBtn_.right + ui::S(22), upBtn_.bottom};
     addrRect_ = {starBtn_.right, upBtn_.top, in.right - ui::S(6), upBtn_.bottom};
 
-    const bool bmShown = SettingsService::Get().state.showBookmarkBar;
+    const bool mini = SettingsService::Get().miniMode;
+    if (mini) {
+        if (editing_) ExitAddress();
+        upBtn_ = starBtn_ = addrRect_ = RECT{};
+    }
+    const bool bmShown = !mini && SettingsService::Get().state.showBookmarkBar;
     const int bmH = bmShown ? ui::FitHeight(FontElement::Bookmark, 24) : 0;   // 숨기면 높이 0
-    const int y2 = y1 + addrH + (bmShown ? 0 : ui::S(4));
+    const int y2 = mini ? tabStrip_.bottom : y1 + addrH + (bmShown ? 0 : ui::S(4));
     bmRow_ = {in.left, y2, in.right, y2 + bmH};
     groupBtn_ = bmShown ? RECT{bmRow_.left + ui::S(2), y2 + ui::S(1), bmRow_.left + ui::S(26), y2 + bmH - ui::S(1)} : RECT{0, 0, 0, 0};
     bmArea_ = bmShown ? RECT{groupBtn_.right + ui::S(4), y2, bmRow_.right - ui::S(2), y2 + bmH} : RECT{0, 0, 0, 0};
 
     // 상태 줄은 맨 아래, 찾기 상자는 그 바로 위
     const int findH = findShown_ ? ui::S(32) : 0;
-    const int statusH = ui::FitHeight(FontElement::Status, 18);
+    const int statusH = mini ? 0 : ui::FitHeight(FontElement::Status, 18);
     statusRect_ = {in.left, std::max(in.top, in.bottom - statusH), in.right, in.bottom};
     // 하단 표시줄 오른쪽의 열 너비 적용 버튼
     fitBtn_ = {statusRect_.right - ui::S(24), statusRect_.top + ui::S(1), statusRect_.right - ui::S(4), statusRect_.bottom - ui::S(1)};
@@ -99,7 +104,7 @@ void PaneView::Layout() {
     const int contentBottom = findShown_ ? static_cast<int>(findRect_.top) : static_cast<int>(statusRect_.top);
     // 북마크 하단 구분선(1px) 및 하단 표시줄 상단 구분선(1px) 공간 확보
     const int fileTopGap = bmShown ? ui::S(1) : ui::S(1);
-    fileRect_ = {in.left, bmRow_.bottom + fileTopGap, in.right, std::max(static_cast<LONG>(bmRow_.bottom + fileTopGap), static_cast<LONG>(contentBottom - ui::S(1)))};
+    fileRect_ = {in.left, bmRow_.bottom + fileTopGap, in.right, std::max(static_cast<LONG>(bmRow_.bottom + fileTopGap), static_cast<LONG>(contentBottom - (mini ? 0 : ui::S(1))))};
 
     if (searchBar_ && findShown_) {
         const int w = std::max(ui::S(120), std::min(ui::S(360), ui::RcW(findRect_) - ui::S(8)));
@@ -123,12 +128,35 @@ void PaneView::Layout() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void PaneView::SetMiniCloseVisible(bool visible) {
+    if (miniCloseVisible_ == visible) return;
+    miniCloseVisible_ = visible;
+    tabsDirty_ = true;
+    InvalidateRect(hwnd_, &tabStrip_, FALSE);
+}
+
 void PaneView::EnsureTabLayout() {
     if (!tabsDirty_) return;
     tabsDirty_ = false;
 
     const int btn = ui::S(13), gap = ui::S(2);   // + 버튼: 폭 30% 이상 축소(20→13)
     const int btnTop = tabStrip_.top + ui::S(2), btnBottom = tabStrip_.bottom;
+
+    exitMiniBtn_ = {};
+    int tabStart = tabStrip_.left;
+    if (SettingsService::Get().miniMode && cb.exitMini) {
+        const int side = btnBottom - btnTop;
+        exitMiniBtn_ = {tabStart, btnTop, tabStart + side, btnBottom};
+        tabStart += side + gap;
+    }
+
+    miniCloseBtn_ = {};
+    int tabEnd = tabStrip_.right;
+    if (miniCloseVisible_) {
+        const int side = btnBottom - btnTop;
+        miniCloseBtn_ = {tabEnd - side, btnTop, tabEnd, btnBottom};
+        tabEnd -= side + gap;
+    }
 
     // 탭 너비를 먼저 구한다(스크롤 위치와 무관한 총 너비)
     HDC dc = GetDC(hwnd_);
@@ -146,16 +174,16 @@ void PaneView::EnsureTabLayout() {
 
     // 모든 탭과 + 버튼이 한 줄에 들어가면 + 버튼은 가장 오른쪽 탭 바로 오른쪽에 둔다.
     // 넘치면 + 버튼과 탭 목록(▼) 버튼을 줄 오른쪽 끝에 고정하고 탭은 스크롤한다.
-    const bool fits = total + btn + gap <= ui::RcW(tabStrip_);
+    const bool fits = total + btn + gap <= tabEnd - tabStart;
     if (fits) {
         tabScroll_ = 0;
         tabListBtn_ = {0, 0, 0, 0};
-        tabArea_ = {tabStrip_.left, tabStrip_.top, tabStrip_.left + total, tabStrip_.bottom};
+        tabArea_ = {tabStart, tabStrip_.top, tabStart + total, tabStrip_.bottom};
         plusBtn_ = {tabArea_.right, btnTop, tabArea_.right + btn, btnBottom};   // 마지막 탭과 같은 높이
     } else {
-        plusBtn_ = {tabStrip_.right - btn - gap, btnTop, tabStrip_.right - gap, btnBottom};
+        plusBtn_ = {tabEnd - btn - gap, btnTop, tabEnd - gap, btnBottom};
         tabListBtn_ = {plusBtn_.left - btn - gap, btnTop, plusBtn_.left - gap, btnBottom};
-        tabArea_ = {tabStrip_.left, tabStrip_.top, tabListBtn_.left - gap, tabStrip_.bottom};
+        tabArea_ = {tabStart, tabStrip_.top, tabListBtn_.left - gap, tabStrip_.bottom};
         const int maxScroll = std::max(0, total - ui::RcW(tabArea_));
         tabScroll_ = std::clamp(tabScroll_, 0, maxScroll);
     }
@@ -260,6 +288,8 @@ PaneView::Hit PaneView::HitTestPane(int x, int y) {
     BuildBreadcrumbs();
     if (ui::PtIn(applyColumnsBtn_, x, y)) return {HitKind::ApplyColumnsToAll, 0};
     if (ui::PtIn(fitBtn_, x, y)) return {HitKind::FitColumns, 0};
+    if (ui::PtIn(exitMiniBtn_, x, y)) return {HitKind::ExitMini, 0};
+    if (ui::PtIn(miniCloseBtn_, x, y)) return {HitKind::CloseWindow, 0};
     if (ui::PtIn(plusBtn_, x, y)) return {HitKind::Plus, 0};
     if (ui::RcW(tabListBtn_) > 0 && ui::PtIn(tabListBtn_, x, y)) return {HitKind::TabList, 0};
     if (ui::PtIn(tabArea_, x, y)) {
@@ -295,6 +325,8 @@ std::wstring PaneView::TooltipFor(int x, int y) {
             const auto& marks = SettingsService::Get().state.bookmarks;
             return (h.index >= 0 && h.index < static_cast<int>(marks.size())) ? marks[static_cast<size_t>(h.index)].path : L"";
         }
+        case HitKind::CloseWindow: return TranslateUiText(L"창 닫기");
+        case HitKind::ExitMini: return SettingsService::Get().state.language == UiLanguage::English ? L"Exit mini mode" : L"미니모드 해제";
         case HitKind::TabList: return TranslateUiText(L"열린 탭 목록");
         case HitKind::Plus: return TranslateUiText(L"새 탭 (Ctrl+T)");
         case HitKind::FitColumns: return TranslateUiText(L"열 크기 자동 조정");
@@ -344,6 +376,34 @@ void PaneView::Paint() {
 
         // 탭 줄
         ui::FillRectColor(dc, tabStrip_, ui::kStripBg);
+        if (!IsRectEmpty(&exitMiniBtn_)) {
+            ui::FillRectColor(dc, exitMiniBtn_, pressed_.kind == HitKind::ExitMini ? ui::kPressed :
+                              hot_.kind == HitKind::ExitMini ? ui::kHover : ui::kSelectFill);
+            RECT box = exitMiniBtn_;
+            const int pad = std::max(1, ui::RcH(box) / 5);
+            InflateRect(&box, -pad, -pad);
+            ui::FrameRectColor(dc, box, ui::kText);
+            const int inset = std::max(1, pad / 2);
+            RECT inner{box.left + inset, (box.top + box.bottom) / 2,
+                       (box.left + box.right) / 2, box.bottom - inset};
+            ui::FillRectColor(dc, inner, ui::kText);
+        }
+        if (!IsRectEmpty(&miniCloseBtn_)) {
+            const bool hot = hot_.kind == HitKind::CloseWindow;
+            const bool pressed = pressed_.kind == HitKind::CloseWindow && hot;
+            if (hot) ui::FillRectColor(dc, miniCloseBtn_, pressed ? RGB(0xC5, 0x20, 0x28) : RGB(0xE8, 0x11, 0x23));
+            const int cx = (miniCloseBtn_.left + miniCloseBtn_.right) / 2;
+            const int cy = (miniCloseBtn_.top + miniCloseBtn_.bottom) / 2;
+            const int half = std::max(2, std::min(ui::S(5), ui::RcH(miniCloseBtn_) / 4));
+            HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), hot ? RGB(255, 255, 255) : ui::kText);
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            MoveToEx(dc, cx - half, cy - half, nullptr);
+            LineTo(dc, cx + half + 1, cy + half + 1);
+            MoveToEx(dc, cx + half, cy - half, nullptr);
+            LineTo(dc, cx - half - 1, cy + half + 1);
+            SelectObject(dc, oldPen);
+            DeleteObject(pen);
+        }
         HRGN clip = CreateRectRgn(tabArea_.left, tabArea_.top, tabArea_.right, tabArea_.bottom);
         SelectClipRgn(dc, clip);
         for (size_t i = 0; i < tabRects_.size() && i < tabs_.size(); ++i) {
@@ -406,73 +466,75 @@ void PaneView::Paint() {
             }
         }
 
-        // 주소표시줄 배경색 테두리색
-        const RECT addressGroup{upBtn_.left, upBtn_.top, addrRect_.right, addrRect_.bottom};
-        HPEN addressPen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), ui::kAddressBorder);
-        HBRUSH addressBrush = CreateSolidBrush(ui::kAddressBg);
-        HGDIOBJ oldAddressPen = SelectObject(dc, addressPen);
-        HGDIOBJ oldAddressBrush = SelectObject(dc, addressBrush);
-        const int addressCorner = ui::S(4);
-        RoundRect(dc, addressGroup.left, addressGroup.top, addressGroup.right, addressGroup.bottom,
-                  addressCorner, addressCorner);
-        SelectObject(dc, oldAddressBrush);
-        SelectObject(dc, oldAddressPen);
-        DeleteObject(addressBrush);
-        DeleteObject(addressPen);
+        if (!SettingsService::Get().miniMode) {
+            // 주소표시줄 배경색 테두리색
+            const RECT addressGroup{upBtn_.left, upBtn_.top, addrRect_.right, addrRect_.bottom};
+            HPEN addressPen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), ui::kAddressBorder);
+            HBRUSH addressBrush = CreateSolidBrush(ui::kAddressBg);
+            HGDIOBJ oldAddressPen = SelectObject(dc, addressPen);
+            HGDIOBJ oldAddressBrush = SelectObject(dc, addressBrush);
+            const int addressCorner = ui::S(4);
+            RoundRect(dc, addressGroup.left, addressGroup.top, addressGroup.right, addressGroup.bottom,
+                      addressCorner, addressCorner);
+            SelectObject(dc, oldAddressBrush);
+            SelectObject(dc, oldAddressPen);
+            DeleteObject(addressBrush);
+            DeleteObject(addressPen);
 
-        // 북마크 추가/해제 버튼 (현재 경로가 북마크에 등록된 경우 내부 색을 채운다)
-        {
-            const bool hot = hot_.kind == HitKind::Star, pressed = pressed_.kind == HitKind::Star;
-            const bool bookmarked = IsCurrentPathBookmarked();
-            if (pressed) ui::FillRectColor(dc, starBtn_, ui::kPressed);
-            else if (hot) ui::FillRectColor(dc, starBtn_, ui::kHover);
-            const int cx = (starBtn_.left + starBtn_.right) / 2;
-            const int halfWidth = ui::S(3.5);
-            const int top = starBtn_.top + ui::S(7.5), bottom = starBtn_.bottom - ui::S(7.5);
-            const int notch = ui::S(2.8);
-            const POINT bookmark[] = {{cx - halfWidth, top}, {cx + halfWidth, top}, {cx + halfWidth, bottom}, {cx, bottom - notch}, {cx - halfWidth, bottom}};
-            HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), RGB(96, 96, 96));
-            HBRUSH fillBrush = bookmarked ? CreateSolidBrush(RGB(128, 128, 128)) : nullptr;
-            HGDIOBJ oldPen = SelectObject(dc, pen);
-            HGDIOBJ oldBrush = SelectObject(dc, bookmarked ? static_cast<HGDIOBJ>(fillBrush) : GetStockObject(NULL_BRUSH));
-            Polygon(dc, bookmark, 5);
-            SelectObject(dc, oldBrush);
-            SelectObject(dc, oldPen);
-            if (fillBrush) DeleteObject(fillBrush);
-            DeleteObject(pen);
-        }
-
-        // 위로가기 버튼 (내부 좌우 2px 여백 반영)
-        {
-            const bool canUp = tab && (!path::Parent(tab->Path()).empty() || path::IsDriveRoot(tab->Path()));
-            const bool hot = hot_.kind == HitKind::Up, pressed = pressed_.kind == HitKind::Up;
-            RECT upBg{upBtn_.left + ui::S(1), upBtn_.top + ui::S(1), upBtn_.right - ui::S(1), upBtn_.bottom - ui::S(1)};
-            if (pressed) ui::FillRectColor(dc, upBg, ui::kPressed);
-            else if (hot) ui::FillRectColor(dc, upBg, ui::kHover);
-            ui::FillRectColor(dc, RECT{upBtn_.right - ui::S(1), upBtn_.top, upBtn_.right, upBtn_.bottom}, ui::kAddressBorder);
-            RECT upTextRc{upBtn_.left + ui::S(2), upBtn_.top, upBtn_.right - ui::S(2), upBtn_.bottom};
-            ui::DrawTextIn(dc, L"↑", upTextRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, canUp ? ui::kText : ui::kTextDim);
-        }
-        if (!editing_) {
-            // 주소 표시줄 좌우 2px 여백을 위해 클리핑 영역 설정
-            HRGN addrClip = CreateRectRgn(addrRect_.left + ui::S(2), addrRect_.top + ui::S(1), addrRect_.right - ui::S(2), addrRect_.bottom - ui::S(1));
-            SelectClipRgn(dc, addrClip);
-            for (size_t i = 0; i < crumbs_.size(); ++i) {
-                Crumb c = crumbs_[i];
-                c.rc.left += ui::S(2);
-                c.rc.right += ui::S(2);
-                const bool hot = hot_.kind == HitKind::Crumb && hot_.index == static_cast<int>(i);
-                if (hot) ui::FillRectColor(dc, c.rc, pressed_.kind == HitKind::Crumb && pressed_.index == hot_.index ? ui::kPressed : ui::kHover);
-                ui::DrawTextIn(dc, c.label, c.rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kText, ui::ElementFont(FontElement::Address), false);
-                if (i + 1 < crumbs_.size()) {
-                    RECT sep{c.rc.right, c.rc.top, c.rc.right + ui::S(14), c.rc.bottom};
-                    ui::DrawTextIn(dc, L"›", sep, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kTextDim);
-                }
+            // 북마크 추가/해제 버튼 (현재 경로가 북마크에 등록된 경우 내부 색을 채운다)
+            {
+                const bool hot = hot_.kind == HitKind::Star, pressed = pressed_.kind == HitKind::Star;
+                const bool bookmarked = IsCurrentPathBookmarked();
+                if (pressed) ui::FillRectColor(dc, starBtn_, ui::kPressed);
+                else if (hot) ui::FillRectColor(dc, starBtn_, ui::kHover);
+                const int cx = (starBtn_.left + starBtn_.right) / 2;
+                const int halfWidth = ui::S(3.5);
+                const int top = starBtn_.top + ui::S(7.5), bottom = starBtn_.bottom - ui::S(7.5);
+                const int notch = ui::S(2.8);
+                const POINT bookmark[] = {{cx - halfWidth, top}, {cx + halfWidth, top}, {cx + halfWidth, bottom}, {cx, bottom - notch}, {cx - halfWidth, bottom}};
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), RGB(96, 96, 96));
+                HBRUSH fillBrush = bookmarked ? CreateSolidBrush(RGB(128, 128, 128)) : nullptr;
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                HGDIOBJ oldBrush = SelectObject(dc, bookmarked ? static_cast<HGDIOBJ>(fillBrush) : GetStockObject(NULL_BRUSH));
+                Polygon(dc, bookmark, 5);
+                SelectObject(dc, oldBrush);
+                SelectObject(dc, oldPen);
+                if (fillBrush) DeleteObject(fillBrush);
+                DeleteObject(pen);
             }
-            SelectClipRgn(dc, nullptr);
-            DeleteObject(addrClip);
-        }
 
+            // 위로가기 버튼 (내부 좌우 2px 여백 반영)
+            {
+                const bool canUp = tab && (!path::Parent(tab->Path()).empty() || path::IsDriveRoot(tab->Path()));
+                const bool hot = hot_.kind == HitKind::Up, pressed = pressed_.kind == HitKind::Up;
+                RECT upBg{upBtn_.left + ui::S(1), upBtn_.top + ui::S(1), upBtn_.right - ui::S(1), upBtn_.bottom - ui::S(1)};
+                if (pressed) ui::FillRectColor(dc, upBg, ui::kPressed);
+                else if (hot) ui::FillRectColor(dc, upBg, ui::kHover);
+                ui::FillRectColor(dc, RECT{upBtn_.right - ui::S(1), upBtn_.top, upBtn_.right, upBtn_.bottom}, ui::kAddressBorder);
+                RECT upTextRc{upBtn_.left + ui::S(2), upBtn_.top, upBtn_.right - ui::S(2), upBtn_.bottom};
+                ui::DrawTextIn(dc, L"↑", upTextRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, canUp ? ui::kText : ui::kTextDim);
+            }
+            if (!editing_) {
+                // 주소 표시줄 좌우 2px 여백을 위해 클리핑 영역 설정
+                HRGN addrClip = CreateRectRgn(addrRect_.left + ui::S(2), addrRect_.top + ui::S(1), addrRect_.right - ui::S(2), addrRect_.bottom - ui::S(1));
+                SelectClipRgn(dc, addrClip);
+                for (size_t i = 0; i < crumbs_.size(); ++i) {
+                    Crumb c = crumbs_[i];
+                    c.rc.left += ui::S(2);
+                    c.rc.right += ui::S(2);
+                    const bool hot = hot_.kind == HitKind::Crumb && hot_.index == static_cast<int>(i);
+                    if (hot) ui::FillRectColor(dc, c.rc, pressed_.kind == HitKind::Crumb && pressed_.index == hot_.index ? ui::kPressed : ui::kHover);
+                    ui::DrawTextIn(dc, c.label, c.rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kText, ui::ElementFont(FontElement::Address), false);
+                    if (i + 1 < crumbs_.size()) {
+                        RECT sep{c.rc.right, c.rc.top, c.rc.right + ui::S(14), c.rc.bottom};
+                        ui::DrawTextIn(dc, L"›", sep, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kTextDim);
+                    }
+                }
+                SelectClipRgn(dc, nullptr);
+                DeleteObject(addrClip);
+            }
+
+        }
         // 북마크 줄
         ui::FillRectColor(dc, bmRow_, ui::kPanelBg);
         if (ui::RcH(bmRow_) > 0) {
@@ -507,41 +569,43 @@ void PaneView::Paint() {
         // 찾기 상자 줄(상자 자체는 자식 창)
         if (findShown_) ui::FillRectColor(dc, findRect_, ui::kStripBg);
 
-        // 하단 상태 표시줄 위 가로 구분선
-        ui::FillRectColor(dc, RECT{cr.left, statusRect_.top - std::max(1, ui::S(1)), cr.right, statusRect_.top}, ui::kBorder);
+        if (!SettingsService::Get().miniMode) {
+            // 하단 상태 표시줄 위 가로 구분선
+            ui::FillRectColor(dc, RECT{cr.left, statusRect_.top - std::max(1, ui::S(1)), cr.right, statusRect_.top}, ui::kBorder);
 
-        // 상태 줄
-        std::wstring status;
-        if (files_ && files_->SelectedCount() == 1) status = files_->FirstSelectedName();
-        else if (files_ && files_->SelectedCount() > 1) status = files_->FirstSelectedName() + L"...";
-        else if (tab) status = tab->Status();
-        {   // 현재 열 너비를 모든 탭에 적용
-            const bool hotA = hot_.kind == HitKind::ApplyColumnsToAll, pressA = pressed_.kind == HitKind::ApplyColumnsToAll;
-            if (pressA) ui::FillRectColor(dc, applyColumnsBtn_, ui::kPressed);
-            else if (hotA) ui::FillRectColor(dc, applyColumnsBtn_, ui::kHover);
-            const int cx = (applyColumnsBtn_.left + applyColumnsBtn_.right) / 2;
-            const int cy = (applyColumnsBtn_.top + applyColumnsBtn_.bottom) / 2;
-            HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), ui::kText);
-            HGDIOBJ oldPen = SelectObject(dc, pen);
-            for (int i = -1; i <= 1; ++i) {
-                MoveToEx(dc, cx - ui::S(5), cy + i * ui::S(3), nullptr);
-                LineTo(dc, cx + ui::S(5), cy + i * ui::S(3));
+            // 상태 줄
+            std::wstring status;
+            if (files_ && files_->SelectedCount() == 1) status = files_->FirstSelectedName();
+            else if (files_ && files_->SelectedCount() > 1) status = files_->FirstSelectedName() + L"...";
+            else if (tab) status = tab->Status();
+            {   // 현재 열 너비를 모든 탭에 적용
+                const bool hotA = hot_.kind == HitKind::ApplyColumnsToAll, pressA = pressed_.kind == HitKind::ApplyColumnsToAll;
+                if (pressA) ui::FillRectColor(dc, applyColumnsBtn_, ui::kPressed);
+                else if (hotA) ui::FillRectColor(dc, applyColumnsBtn_, ui::kHover);
+                const int cx = (applyColumnsBtn_.left + applyColumnsBtn_.right) / 2;
+                const int cy = (applyColumnsBtn_.top + applyColumnsBtn_.bottom) / 2;
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, ui::S(1)), ui::kText);
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                for (int i = -1; i <= 1; ++i) {
+                    MoveToEx(dc, cx - ui::S(5), cy + i * ui::S(3), nullptr);
+                    LineTo(dc, cx + ui::S(5), cy + i * ui::S(3));
+                }
+                SelectObject(dc, oldPen);
+                DeleteObject(pen);
             }
-            SelectObject(dc, oldPen);
-            DeleteObject(pen);
-        }
-        {   // 열 크기 자동 조정 버튼(↔)
-            const bool hotF = hot_.kind == HitKind::FitColumns, pressF = pressed_.kind == HitKind::FitColumns;
-            if (pressF) ui::FillRectColor(dc, fitBtn_, ui::kPressed);
-            else if (hotF) ui::FillRectColor(dc, fitBtn_, ui::kHover);
-            ui::DrawTextIn(dc, L"↔", fitBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kText, ui::ElementFont(FontElement::Status));
-        }
-        RECT sr = statusRect_;
-        sr.left += ui::S(6);
-        sr.right = std::max(sr.left, applyColumnsBtn_.left - ui::S(4));
-        ui::DrawTextIn(dc, status, sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kStatusText, ui::ElementFont(FontElement::Status),
-                       !files_ || files_->SelectedCount() == 0);
+            {   // 열 크기 자동 조정 버튼(↔)
+                const bool hotF = hot_.kind == HitKind::FitColumns, pressF = pressed_.kind == HitKind::FitColumns;
+                if (pressF) ui::FillRectColor(dc, fitBtn_, ui::kPressed);
+                else if (hotF) ui::FillRectColor(dc, fitBtn_, ui::kHover);
+                ui::DrawTextIn(dc, L"↔", fitBtn_, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui::kText, ui::ElementFont(FontElement::Status));
+            }
+            RECT sr = statusRect_;
+            sr.left += ui::S(6);
+            sr.right = std::max(sr.left, applyColumnsBtn_.left - ui::S(4));
+            ui::DrawTextIn(dc, status, sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kStatusText, ui::ElementFont(FontElement::Status),
+                           !files_ || files_->SelectedCount() == 0);
 
+        }
         BitBlt(wdc, 0, 0, W, H, dc, 0, 0, SRCCOPY);
     }
     EndPaint(hwnd_, &ps);
@@ -550,6 +614,20 @@ void PaneView::Paint() {
 // ======================= 입력 =======================
 
 void PaneView::OnLButtonDown(int x, int y) {
+    EnsureTabLayout();
+    if (SettingsService::Get().miniMode && ui::PtIn(tabStrip_, x, y) && HitTestPane(x, y).kind == HitKind::None) {
+        POINT pt{x, y};
+        ClientToScreen(hwnd_, &pt);
+        SendMessageW(GetParent(hwnd_), WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+        return;
+    }
+    if (ui::PtIn(exitMiniBtn_, x, y) || ui::PtIn(miniCloseBtn_, x, y)) {
+        const bool close = ui::PtIn(miniCloseBtn_, x, y);
+        pressed_ = {close ? HitKind::CloseWindow : HitKind::ExitMini, 0};
+        SetCapture(hwnd_);
+        InvalidateRect(hwnd_, close ? &miniCloseBtn_ : &exitMiniBtn_, FALSE);
+        return;
+    }
     if (cb.activated) cb.activated(this);
     if (IsFindVisible()) CloseFind();
     Hit h = HitTestPane(x, y);
@@ -630,6 +708,8 @@ void PaneView::OnMouseMove(int x, int y) {
 void PaneView::Click(const Hit& hit) {
     auto tab = SelectedTab();
     switch (hit.kind) {
+        case HitKind::ExitMini: if (cb.exitMini) cb.exitMini(); break;
+        case HitKind::CloseWindow: PostMessageW(GetParent(hwnd_), WM_CLOSE, 0, 0); break;
         case HitKind::Plus: NewTab(); break;
         case HitKind::FitColumns:
             if (files_) files_->FitColumns();
@@ -836,6 +916,7 @@ bool PaneView::HandleTabKey() {
 }
 
 void PaneView::EditAddress() {
+    if (SettingsService::Get().miniMode) return;
     auto tab = SelectedTab();
     if (!tab) return;
     editing_ = true;
@@ -882,6 +963,15 @@ void PaneView::CommitAddress() {
 
 LRESULT PaneView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCHITTEST:
+            if (SettingsService::Get().miniMode) {
+                POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                ScreenToClient(hwnd_, &p);
+                if (ui::PtIn(tabStrip_, p.x, p.y)) {
+                    if (!IsZoomed(GetParent(hwnd_)) && p.y < ui::S(4)) return HTTRANSPARENT;
+                }
+            }
+            break;
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: Paint(); return 0;
         case WM_SIZE: Layout(); return 0;

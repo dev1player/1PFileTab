@@ -18,7 +18,7 @@ public:
         virtual void FvContextMenu(POINT screen) = 0;
         virtual void FvSortRequested(SortKey key) = 0;
         virtual void FvColumnsResized() {}               // 열 너비 조절이 끝남(설정 저장 후 호출)
-        virtual void FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) = 0;
+        virtual DWORD FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, DWORD keys, const std::wstring& exe, POINT screen) = 0;
         virtual void FvRenameCommitted(const std::wstring& fullPath, const std::wstring& newName) {}
     };
 
@@ -51,7 +51,7 @@ public:
     void FindStep(bool reverse);
     void FitColumns();   // 한 번만: 크기·날짜 열을 글자에 맞추고 나머지를 이름 열로
     std::wstring FullPath(const FileEntry& e) const;
-    void HandleDroppedFiles(const std::vector<std::wstring>& paths, int targetItemIdx, DWORD keyState);
+    DWORD HandleDroppedFiles(const std::vector<std::wstring>& paths, int targetItemIdx, DWORD keyState, POINT screen);
     void BeginRename();
     bool IsRenaming() const { return renameEdit_ != nullptr; }
     void CancelRename();
@@ -140,6 +140,9 @@ private:
     static constexpr int kNameMinDip = 130;
 
     // 마우스 상태
+    void SetDropHover(int index);
+    int dropHover_ = -1;
+    bool rightCandidate_ = false;
     bool dragCandidate_ = false;
     POINT downPt_{0, 0};
     bool draggingThumb_ = false;

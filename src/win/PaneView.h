@@ -17,6 +17,7 @@ public:
         std::function<void(PaneView*)> applyColumnsToAllTabs;
         std::function<void(PaneView*, FileAction)> action;   // 열기/복사/붙여넣기/삭제/이름 바꾸기
         std::function<void(PaneView*, const std::wstring&, const std::wstring&)> rename;
+        std::function<void()> exitMini;
         std::function<void()> columnsChanged;               // 열 너비가 바뀜(다른 패널도 다시 그리기)
         std::function<void()> bookmarksChanged;              // 북마크가 바뀜(두 패널 모두 다시 그림)
     };
@@ -53,6 +54,7 @@ public:
     // ---- 상태 ----
     void SetActive(bool active);
     void SetPaneVisible(bool visible);
+    void SetMiniCloseVisible(bool visible);
     bool HandleFindKey(WPARAM key) { return files_ && files_->HandleFindKey(key); }
     bool HandleTabKey();
     bool IsFileViewFocused() const { return files_ && files_->HasFocus(); }
@@ -90,7 +92,7 @@ public:
     void FvContextMenu(POINT screen) override;
     void FvSortRequested(SortKey key) override;
     void FvColumnsResized() override;
-    void FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) override;
+    DWORD FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, DWORD keys, const std::wstring& exe, POINT screen) override;
     void FvRenameCommitted(const std::wstring& fullPath, const std::wstring& newName) override;
 
     // 드롭 대상에서 사용
@@ -103,7 +105,7 @@ private:
     static LRESULT CALLBACK AddressProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
-    enum class HitKind { None, Tab, TabList, Plus, Up, Group, Star, Bookmark, Crumb, Address, FitColumns, ApplyColumnsToAll };
+    enum class HitKind { None, ExitMini, CloseWindow, Tab, TabList, Plus, Up, Group, Star, Bookmark, Crumb, Address, FitColumns, ApplyColumnsToAll };
     struct Hit {
         HitKind kind = HitKind::None;
         int index = -1;
@@ -183,13 +185,14 @@ private:
     bool refreshTimerOn_ = false;
 
     // 배치 결과
-    RECT tabStrip_{}, tabArea_{}, tabListBtn_{}, plusBtn_{}, upBtn_{}, addrRect_{}, bmRow_{}, groupBtn_{},
+    RECT exitMiniBtn_{}, miniCloseBtn_{}, tabStrip_{}, tabArea_{}, tabListBtn_{}, plusBtn_{}, upBtn_{}, addrRect_{}, bmRow_{}, groupBtn_{},
         starBtn_{}, bmArea_{}, statusRect_{}, fileRect_{}, findRect_{}, fitBtn_{}, applyColumnsBtn_{};
     std::vector<RECT> tabRects_;
     std::vector<RECT> bmRects_;
     std::vector<Crumb> crumbs_;
     int tabScroll_ = 0, bmScroll_ = 0;
     int tabsTotal_ = 0, bmTotal_ = 0;
+    bool miniCloseVisible_ = false;
     bool tabsDirty_ = true, bmDirty_ = true, crumbsDirty_ = true;
     bool editing_ = false;
     bool leaveTracked_ = false;

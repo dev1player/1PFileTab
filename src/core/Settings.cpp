@@ -202,12 +202,15 @@ AppSettings ParseSettings(std::string_view text) {
     }
     s.windowWidth = OptionalNumber(root.Find("WindowWidth"));
     s.windowHeight = OptionalNumber(root.Find("WindowHeight"));
+    s.miniWindowWidth = OptionalNumber(root.Find("MiniWindowWidth"));
+    s.miniWindowHeight = OptionalNumber(root.Find("MiniWindowHeight"));
     s.dualWindowWidth = OptionalNumber(root.Find("DualWindowWidth"));
     s.leftPaneWidth = OptionalNumber(root.Find("LeftPaneWidth"));
     s.rightPaneWidth = OptionalNumber(root.Find("RightPaneWidth"));
     if (const Json* m = root.Find("IsMaximized")) s.isMaximized = m->AsBool(false);
     if (const Json* dm = root.Find("DarkMode")) s.darkMode = dm->AsBool(false);
     if (const Json* df = root.Find("DateFormat")) s.dateFormat = static_cast<DateFormat>(std::clamp(df->AsInt(0), 0, 4));
+    if (const Json* top = root.Find("MiniAlwaysOnTop")) s.miniAlwaysOnTop = top->AsBool(false);
     if (const Json* sb = root.Find("ShowBookmarkBar")) s.showBookmarkBar = sb->AsBool(true);
     if (const Json* dh = root.Find("ShowDetailsHeader")) s.showDetailsHeader = dh->AsBool(true);
     if (const Json* dht = root.Find("ShowDetailsHeaderText")) s.showDetailsHeaderText = dht->AsBool(true);
@@ -272,12 +275,15 @@ std::string SerializeSettings(const AppSettings& s) {
     root.Set("MediumIconMargins", WriteMargins(s.mediumIconMargins));
     root.Set("WindowWidth", OptionalToJson(s.windowWidth));
     root.Set("WindowHeight", OptionalToJson(s.windowHeight));
+    root.Set("MiniWindowWidth", OptionalToJson(s.miniWindowWidth));
+    root.Set("MiniWindowHeight", OptionalToJson(s.miniWindowHeight));
     root.Set("DualWindowWidth", OptionalToJson(s.dualWindowWidth));
     root.Set("LeftPaneWidth", OptionalToJson(s.leftPaneWidth));
     root.Set("RightPaneWidth", OptionalToJson(s.rightPaneWidth));
     root.Set("IsMaximized", Json::MakeBool(s.isMaximized));
     root.Set("DarkMode", Json::MakeBool(s.darkMode));
     root.Set("DateFormat", Json::MakeNumber(static_cast<int>(s.dateFormat)));
+    root.Set("MiniAlwaysOnTop", Json::MakeBool(s.miniAlwaysOnTop));
     root.Set("ShowBookmarkBar", Json::MakeBool(s.showBookmarkBar));
     root.Set("ShowDetailsHeader", Json::MakeBool(s.showDetailsHeader));
     root.Set("ShowDetailsHeaderText", Json::MakeBool(s.showDetailsHeaderText));

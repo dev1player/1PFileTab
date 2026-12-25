@@ -19,7 +19,7 @@ private:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     // 제목 표시줄에서 마우스가 가리킬 수 있는 곳
-    enum class TitleHit { None, Caption, Menu, Settings, Dual, Mode, Min, Max, Close };
+    enum class TitleHit { None, Caption, Menu, Settings, Dual, Mode, Mini, Min, Max, Close };
 
     void CreateChildren();
     void LayoutAll();
@@ -31,6 +31,8 @@ private:
     void RunAction(PaneView* pane, FileAction action);
     void OnOperationDone(OpResult* result);
     void RefreshVisible();
+    void ToggleMini();
+    void ApplyMiniAlwaysOnTop();
     void SaveState();
     bool OnClose();
     bool HandleKey(WPARAM key);
@@ -64,7 +66,7 @@ private:
     double leftFrac_ = 0.5;       // 좌우 분할 시 왼쪽 패널 비율
     UINT_PTR imageTimer_ = 0;
 
-    RECT rcTitle_{}, rcMenu_{}, rcSettings_{}, rcDual_{}, rcMode_{}, rcMin_{}, rcMax_{}, rcClose_{}, rcSep_{};
+    RECT rcTitle_{}, rcMenu_{}, rcSettings_{}, rcDual_{}, rcMode_{}, rcMini_{}, rcMin_{}, rcMax_{}, rcClose_{}, rcSep_{};
     TitleHit hotTitle_ = TitleHit::None, pressedTitle_ = TitleHit::None;
     bool trackLeave_ = false, trackNcLeave_ = false;
 };

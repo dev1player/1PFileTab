@@ -20,7 +20,7 @@ enum : int {
     kIdChkDarkMode = 110, kIdCategoryShortcuts = 111,
     kIdShortcutList = 112, kIdBtnChangeShortcut = 113, kIdBtnResetShortcut = 114,
     kIdCategoryFont = 129, kIdChkBookmarkBar = 128, kIdEdit3 = 125, kIdEdit4 = 126, kIdChkAutoFit = 124, kIdFontFace = 120, kIdFontSize = 121, kIdBtnPickFont = 122, kIdBtnDefaultFont = 123,
-    kIdChkDetailsHeader = 130, kIdChkDetailsHeaderText = 131, kIdBtnLanguageKorean = 132, kIdBtnLanguageEnglish = 133, kIdDateFormat = 134
+    kIdChkDetailsHeader = 130, kIdChkDetailsHeaderText = 131, kIdBtnLanguageKorean = 132, kIdBtnLanguageEnglish = 133, kIdDateFormat = 134, kIdChkMiniAlwaysOnTop = 135
 };
 
 HWND MakeControl(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
@@ -235,7 +235,7 @@ private:
     HWND name_ = nullptr, path_ = nullptr;
 };
 
-// ---------- 설정(카테고리: 외형, 단축키) ----------
+// ---------- 설정(카테고리: 일반, 단축키) ----------
 class SettingsDlg final : public Dialog {
 public:
     explicit SettingsDlg(ViewMode current)
@@ -256,12 +256,12 @@ protected:
         workingShortcuts_ = SettingsService::Get().state.shortcuts;
         if (workingShortcuts_.empty()) workingShortcuts_ = DefaultShortcuts();
 
-        // 왼쪽: 카테고리 버튼 "비주얼", "단축키" (소유자 그리기)
-        catVisual_ = MakeControl(hwnd_, L"BUTTON", L"외형", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 8, 8, 114, 34, kIdCategoryVisual);
+        // 왼쪽: 카테고리 버튼 "일반", "단축키" (소유자 그리기)
+        catVisual_ = MakeControl(hwnd_, L"BUTTON", L"일반", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 8, 8, 114, 34, kIdCategoryVisual);
         catFont_ = MakeControl(hwnd_, L"BUTTON", L"텍스트", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 8, 46, 114, 34, kIdCategoryFont);
         catShortcuts_ = MakeControl(hwnd_, L"BUTTON", L"단축키", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 8, 84, 114, 34, kIdCategoryShortcuts);
 
-        // --- 외형 카테고리 ---
+        // --- 일반 카테고리 ---
         // 소제목 "테마"
         titleTheme_ = MakeLabel(hwnd_, L"테마", 150, 16, 42, 18);
         SendMessageW(titleTheme_, WM_SETFONT, reinterpret_cast<WPARAM>(ui::fontBold), TRUE);
@@ -295,6 +295,10 @@ protected:
         chkDetailsHeader_ = MakeControl(hwnd_, L"BUTTON", L"자세히 모드일 때 열제목 표시 안함", WS_TABSTOP | BS_OWNERDRAW, 154, 202, 300, 24, kIdChkDetailsHeader);
         hideDetailsHeaderTextChecked_ = !SettingsService::Get().state.showDetailsHeaderText;
         chkDetailsHeaderText_ = MakeControl(hwnd_, L"BUTTON", L"자세히 모드일 때 열 텍스트 표시 안함", WS_TABSTOP | BS_OWNERDRAW, 154, 230, 320, 24, kIdChkDetailsHeaderText);
+
+        miniAlwaysOnTopChecked_ = SettingsService::Get().state.miniAlwaysOnTop;
+        chkMiniAlwaysOnTop_ = MakeControl(hwnd_, L"BUTTON", L"미니모드일 때 항상 위에", WS_TABSTOP | BS_OWNERDRAW,
+                                          154, 258, 320, 24, kIdChkMiniAlwaysOnTop);
 
         // --- 글꼴 카테고리: 왼쪽은 레이아웃 그림, 오른쪽은 글꼴·크기(한 줄), 버튼, 자동 조절 ---
         titleFont_ = MakeLabel(hwnd_, L"글꼴", 150, 16, 40, 18);
@@ -346,7 +350,7 @@ protected:
         activeCategory_ = cat;
         const bool isVis = cat == Category::Visual, isFont = cat == Category::Font, isKb = cat == Category::Shortcuts;
         for (HWND h : {titleTheme_, chkDarkMode_, titleIcon_, lblMargin_, vert_, lblX_, horiz_, lblMargin2_, vert2_, lblX2_, horiz2_, titleEtc_,
-                       chkBookmarkBar_, chkDetailsHeader_, chkDetailsHeaderText_})
+                       chkBookmarkBar_, chkDetailsHeader_, chkDetailsHeaderText_, chkMiniAlwaysOnTop_})
             if (h) ShowWindow(h, isVis ? SW_SHOW : SW_HIDE);
         for (HWND h : {titleFont_, chkAutoFit_, edFace_, edSize_, btnPickFont_, btnDefaultFont_, titleLanguage_, btnLanguageKorean_, btnLanguageEnglish_, titleDate_, lblDateFormat_, cmbDate_})
             if (h) ShowWindow(h, isFont ? SW_SHOW : SW_HIDE);
@@ -546,6 +550,9 @@ protected:
         } else if (id == kIdChkDetailsHeaderText) {
             hideDetailsHeaderTextChecked_ = !hideDetailsHeaderTextChecked_;
             InvalidateRect(chkDetailsHeaderText_, nullptr, TRUE);
+        } else if (id == kIdChkMiniAlwaysOnTop) {
+            miniAlwaysOnTopChecked_ = !miniAlwaysOnTopChecked_;
+            InvalidateRect(chkMiniAlwaysOnTop_, nullptr, TRUE);
         } else if (id == kIdChkAutoFit) {
             autoFitChecked_ = !autoFitChecked_;
             InvalidateRect(chkAutoFit_, nullptr, TRUE);
@@ -751,7 +758,7 @@ protected:
                 RECT rc = dis->rcItem;
 
                 if (dis->CtlID == kIdCategoryVisual || dis->CtlID == kIdCategoryFont || dis->CtlID == kIdCategoryShortcuts) {
-                    const wchar_t* catText = dis->CtlID == kIdCategoryVisual ? L"외형" : dis->CtlID == kIdCategoryFont ? L"텍스트" : L"단축키";
+                    const wchar_t* catText = dis->CtlID == kIdCategoryVisual ? L"일반" : dis->CtlID == kIdCategoryFont ? L"텍스트" : L"단축키";
                     bool isSelected = (dis->CtlID == kIdCategoryVisual && activeCategory_ == Category::Visual) ||
                                       (dis->CtlID == kIdCategoryFont && activeCategory_ == Category::Font) ||
                                       (dis->CtlID == kIdCategoryShortcuts && activeCategory_ == Category::Shortcuts);
@@ -785,10 +792,11 @@ protected:
                 }
 
                 if (dis->CtlID == kIdChkDarkMode || dis->CtlID == kIdChkAutoFit || dis->CtlID == kIdChkBookmarkBar ||
-                    dis->CtlID == kIdChkDetailsHeader || dis->CtlID == kIdChkDetailsHeaderText) {
+                    dis->CtlID == kIdChkDetailsHeader || dis->CtlID == kIdChkDetailsHeaderText || dis->CtlID == kIdChkMiniAlwaysOnTop) {
                     const bool checked = dis->CtlID == kIdChkDarkMode            ? darkChecked_
                                          : dis->CtlID == kIdChkAutoFit            ? autoFitChecked_
                                          : dis->CtlID == kIdChkBookmarkBar        ? bookmarkBarChecked_
+                                         : dis->CtlID == kIdChkMiniAlwaysOnTop    ? miniAlwaysOnTopChecked_
                                          : dis->CtlID == kIdChkDetailsHeader      ? hideDetailsHeaderChecked_
                                                                                  : hideDetailsHeaderTextChecked_;
                     ui::FillRectColor(dc, rc, ui::kPanelBg);
@@ -900,6 +908,7 @@ protected:
         settings.state.mediumIconMargins = {mv[2], mv[3]};
         settings.state.shortcuts = workingShortcuts_;
         settings.state.fonts = workFonts_;
+        settings.state.miniAlwaysOnTop = miniAlwaysOnTopChecked_;
         settings.state.showBookmarkBar = bookmarkBarChecked_;
         settings.state.showDetailsHeader = !hideDetailsHeaderChecked_;
         settings.state.showDetailsHeaderText = !hideDetailsHeaderTextChecked_;
@@ -953,6 +962,8 @@ private:
 
     // 글꼴
     HWND catFont_ = nullptr, titleEtc_ = nullptr, chkBookmarkBar_ = nullptr, chkDetailsHeader_ = nullptr, chkDetailsHeaderText_ = nullptr;
+    HWND chkMiniAlwaysOnTop_ = nullptr;
+    bool miniAlwaysOnTopChecked_ = false;
     bool bookmarkBarChecked_ = true;
     bool hideDetailsHeaderChecked_ = false, hideDetailsHeaderTextChecked_ = false;
     HWND titleDate_ = nullptr, lblDateFormat_ = nullptr, cmbDate_ = nullptr;

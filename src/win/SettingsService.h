@@ -8,6 +8,7 @@ class SettingsService {
 public:
     static SettingsService& Get();
 
+    bool miniMode = false;
     AppSettings state;
     std::wstring loadWarning;
 

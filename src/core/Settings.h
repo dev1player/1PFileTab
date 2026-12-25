@@ -84,11 +84,14 @@ struct AppSettings {
     std::vector<ShortcutItem> shortcuts = DefaultShortcuts();
     std::optional<double> windowWidth;       // DIP 단위(C# 버전과 동일)
     std::optional<double> windowHeight;
+    std::optional<double> miniWindowWidth;
+    std::optional<double> miniWindowHeight;
     std::optional<double> dualWindowWidth;
     std::optional<double> leftPaneWidth;
     std::optional<double> rightPaneWidth;
     bool isMaximized = false;
     bool darkMode = false;
+    bool miniAlwaysOnTop = false;                     // 미니모드에서만 창을 항상 위에 표시
     bool showBookmarkBar = false;                      // 북마크 줄 표시
     bool showDetailsHeader = true;                     // 자세히 모드일 때 열 제목 표시
     bool showDetailsHeaderText = true;                 // 자세히 모드일 때 열 텍스트 표시

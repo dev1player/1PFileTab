@@ -16,16 +16,17 @@ namespace ft {
 namespace {
 const wchar_t* kMainClass = L"1PFileTabMainWindow";
 constexpr UINT_PTR kImageTimer = 2;
-constexpr int kMinWidthDip = 600, kMinHeightDip = 450;
+constexpr int kMinWidthDip = 580, kMinHeightDip = 420;
+constexpr int kMiniWidthDip = 320, kMiniHeightDip = 200;
 constexpr int kTitleHeightDip = 32;    // 제목 표시줄 높이
 constexpr int kCaptionBtnWidthDip = 46;
 constexpr int kIconBtnDip = 26;        // 설정/좌우 분할/보기 모드/메뉴 아이콘 버튼 한 변
 constexpr int kMarginDip = 3;          // 첨부 이미지처럼 패널을 창 가장자리까지 채운다
-const wchar_t* const kKoreanTitleTips[] = {L"메뉴", L"설정", L"좌우 분할 (F6)", L"보기 모드"};
-const wchar_t* const kEnglishTitleTips[] = {L"Menu", L"Settings", L"Split panes (F6)", L"View mode"};
+const wchar_t* const kKoreanTitleTips[] = {L"메뉴", L"설정", L"좌우 분할 (F6)", L"보기 모드", L"미니모드 전환"};
+const wchar_t* const kEnglishTitleTips[] = {L"Menu", L"Settings", L"Split panes (F6)", L"View mode", L"Toggle mini mode"};
 
 enum : UINT {
-    kMnNewTab = 1, kMnViewDetails, kMnViewLarge, kMnViewMedium, kMnBookmarkBar, kMnSettings, kMnFind, kMnExit
+    kMnNewTab = 1, kMnViewDetails, kMnViewLarge, kMnViewMedium, kMnBookmarkBar, kMnSettings, kMnFind, kMnExit, kMnMini
 };
 
 HPEN MakePen(COLORREF c, int w) { return CreatePen(PS_SOLID, std::max(1, w), c); }
@@ -215,6 +216,7 @@ void MainWindow::CreateChildren() {
 
     left_.reset(PaneView::Create(hwnd_));
     right_.reset(PaneView::Create(hwnd_));
+    left_->cb.exitMini = [this]() { if (SettingsService::Get().miniMode) ToggleMini(); };
     for (PaneView* pane : {left_.get(), right_.get()}) {
         pane->cb.activated = [this](PaneView* p) { SetActive(p); };
         pane->cb.action = [this](PaneView* p, FileAction a) { RunAction(p, a); };
@@ -245,7 +247,7 @@ void MainWindow::CreateChildren() {
                            CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, inst, nullptr);
     if (tip_) {
         const wchar_t* const* kTips = SettingsService::Get().state.language == UiLanguage::English ? kEnglishTitleTips : kKoreanTitleTips;
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < 5; ++k) {
             TOOLINFOW ti{};
             ti.cbSize = sizeof ti;
             ti.uFlags = TTF_SUBCLASS;
@@ -277,7 +279,7 @@ RECT MainWindow::PaneArea() const {
     RECT cr{};
     GetClientRect(hwnd_, &cr);
     const int m = ui::S(kMarginDip);
-    const int top = ui::S(kTitleHeightDip);   // 탭이 제목 표시줄 바로 아래에서 시작한다
+    const int top = SettingsService::Get().miniMode ? 0 : ui::S(kTitleHeightDip);   // 탭이 제목 표시줄 바로 아래에서 시작한다
     return {m, top, std::max(m, static_cast<int>(cr.right) - m), std::max(top, static_cast<int>(cr.bottom) - m)};
 }
 
@@ -293,7 +295,7 @@ RECT MainWindow::SplitterRect() const {
 void MainWindow::LayoutTitleBar() {
     RECT cr{};
     GetClientRect(hwnd_, &cr);
-    const int W = cr.right, H = ui::S(kTitleHeightDip);
+    const int W = cr.right, H = SettingsService::Get().miniMode ? 0 : ui::S(kTitleHeightDip);
     rcTitle_ = {0, 0, W, H};
 
     const int capW = ui::S(kCaptionBtnWidthDip);
@@ -301,17 +303,22 @@ void MainWindow::LayoutTitleBar() {
     rcMax_ = {W - 2 * capW, 0, W - capW, H};
     rcMin_ = {W - 3 * capW, 0, W - 2 * capW, H};
 
-    // 왼쪽: 메뉴 / 설정 / 좌우 분할 / 보기 모드 — 모두 같은 크기의 정사각형 버튼을 나란히 둔다
+    // 왼쪽: 메뉴 / 보기 모드 / 설정 / 좌우 분할 / 미니모드 — 모두 같은 크기의 정사각형 버튼을 나란히 둔다
     const int btn = ui::S(kIconBtnDip), top = (H - btn) / 2, gap = ui::S(2);
     rcMenu_ = {ui::S(4), top, ui::S(4) + btn, top + btn};
-    rcSettings_ = {rcMenu_.right + gap, top, rcMenu_.right + gap + btn, top + btn};
+    rcMode_ = {rcMenu_.right + gap, top, rcMenu_.right + gap + btn, top + btn};
+    rcSettings_ = {rcMode_.right + gap, top, rcMode_.right + gap + btn, top + btn};
     rcDual_ = {rcSettings_.right + gap, top, rcSettings_.right + gap + btn, top + btn};
-    rcMode_ = {rcDual_.right + gap, top, rcDual_.right + gap + btn, top + btn};
-    rcSep_ = {rcMode_.right + ui::S(6), ui::S(7), rcMode_.right + ui::S(6) + std::max(1, ui::S(1)), H - ui::S(7)};
+    rcMini_ = {rcDual_.right + gap, top, rcDual_.right + gap + btn, top + btn};
+    if (SettingsService::Get().miniMode) {
+        rcMini_ = rcMin_ = rcMax_ = rcClose_ = RECT{};
+        rcMenu_ = rcMode_ = rcSettings_ = rcDual_ = RECT{};
+    }
+    rcSep_ = {rcMini_.right + ui::S(6), ui::S(7), rcMini_.right + ui::S(6) + std::max(1, ui::S(1)), H - ui::S(7)};
 
     if (tip_) {
-        const RECT* rects[] = {&rcMenu_, &rcSettings_, &rcDual_, &rcMode_};
-        for (int k = 0; k < 4; ++k) {
+        const RECT* rects[] = {&rcMenu_, &rcSettings_, &rcDual_, &rcMode_, &rcMini_};
+        for (int k = 0; k < 5; ++k) {
             TOOLINFOW ti{};
             ti.cbSize = sizeof ti;
             ti.hwnd = hwnd_;
@@ -325,6 +332,9 @@ void MainWindow::LayoutTitleBar() {
 void MainWindow::LayoutAll() {
     LayoutTitleBar();
     if (!left_ || !right_) return;
+    const bool mini = SettingsService::Get().miniMode;
+    left_->SetMiniCloseVisible(mini && !dual_);
+    right_->SetMiniCloseVisible(mini && dual_);
     RECT ar = PaneArea();
     if (!dual_) {
         MoveWindow(left_->hwnd(), ar.left, ar.top, ui::RcW(ar), ui::RcH(ar), TRUE);
@@ -356,7 +366,7 @@ void MainWindow::ApplyTheme() {
     if (right_) right_->ApplyTheme();
     if (tip_) {
         const wchar_t* const* tips = SettingsService::Get().state.language == UiLanguage::English ? kEnglishTitleTips : kKoreanTitleTips;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             TOOLINFOW ti{};
             ti.cbSize = sizeof ti;
             ti.uFlags = TTF_SUBCLASS;
@@ -389,6 +399,7 @@ void MainWindow::ToggleBookmarkBar() {
 void MainWindow::OpenSettings() {
     auto tab = ActivePane()->SelectedTab();
     if (SettingsDialog(hwnd_, tab ? tab->Mode() : ViewMode::LargeIcons)) {
+        ApplyMiniAlwaysOnTop();
         ApplyTheme();
         left_->ApplyDpi();    // 아이콘 여백 및 테마가 바뀌었으므로 배치를 다시 계산
         right_->ApplyDpi();
@@ -408,6 +419,7 @@ PaneView* MainWindow::PaneFromWindow(HWND window) const {
 
 MainWindow::TitleHit MainWindow::HitTitle(int x, int y) const {
     if (!ui::PtIn(rcTitle_, x, y)) return TitleHit::None;
+    if (ui::PtIn(rcMini_, x, y)) return TitleHit::Mini;
     if (ui::PtIn(rcClose_, x, y)) return TitleHit::Close;
     if (ui::PtIn(rcMax_, x, y)) return TitleHit::Max;
     if (ui::PtIn(rcMin_, x, y)) return TitleHit::Min;
@@ -452,33 +464,41 @@ void MainWindow::PaintTitleBar(HDC wdc) {
     };
 
     // 왼쪽: 메뉴 아이콘과 제목
-    paintBtn(rcMenu_, TitleHit::Menu, false);
-    DrawMenuIcon(dc, rcMenu_, ui::kText);
-    ui::FillRectColor(dc, rcSep_, ui::kBorder);   // 버튼과 제목 사이 세로줄
-    RECT title{rcSep_.right + ui::S(8), 0, rcMin_.left - ui::S(8), H};
-    if (title.right > title.left) ui::DrawTextIn(dc, L"1P FileTab", title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kTextDim, ui::font);
+    if (!SettingsService::Get().miniMode) {
+        paintBtn(rcMenu_, TitleHit::Menu, false);
+        DrawMenuIcon(dc, rcMenu_, ui::kText);
+        ui::FillRectColor(dc, rcSep_, ui::kBorder);   // 버튼과 제목 사이 세로줄
+        RECT title{rcSep_.right + ui::S(8), 0, rcMin_.left - ui::S(8), H};
+        if (title.right > title.left) ui::DrawTextIn(dc, L"1P FileTab", title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, ui::kTextDim, ui::font);
 
-    // 설정 / 좌우 분할 / 보기 모드
-    paintBtn(rcSettings_, TitleHit::Settings, false);
-    DrawGearIcon(dc, iconBox(rcSettings_), ui::kText);
-    paintBtn(rcDual_, TitleHit::Dual, dual_);
-    DrawSplitIcon(dc, iconBox(rcDual_), ui::kText);
-    paintBtn(rcMode_, TitleHit::Mode, false);
-    DrawViewIcon(dc, iconBox(rcMode_), ui::kText);
+        // 설정 / 좌우 분할 / 보기 모드
+        paintBtn(rcSettings_, TitleHit::Settings, false);
+        DrawGearIcon(dc, iconBox(rcSettings_), ui::kText);
+        paintBtn(rcDual_, TitleHit::Dual, dual_);
+        DrawSplitIcon(dc, iconBox(rcDual_), ui::kText);
+        paintBtn(rcMode_, TitleHit::Mode, false);
+        DrawViewIcon(dc, iconBox(rcMode_), ui::kText);
 
-    // 오른쪽 끝: 창 버튼
-    const bool zoomed = IsZoomed(hwnd_) != FALSE;
-    paintBtn(rcMin_, TitleHit::Min, false);
-    DrawCaptionGlyph(dc, rcMin_, 0, zoomed, ui::kText);
-    paintBtn(rcMax_, TitleHit::Max, false);
-    DrawCaptionGlyph(dc, rcMax_, 1, zoomed, ui::kText);
-    if (hotTitle_ == TitleHit::Close) {
-        ui::FillRectColor(dc, rcClose_, pressedTitle_ == TitleHit::Close ? RGB(0xB7, 0x0F, 0x1E) : RGB(0xE8, 0x11, 0x23));
-        DrawCaptionGlyph(dc, rcClose_, 2, zoomed, RGB(255, 255, 255));
-    } else {
-        DrawCaptionGlyph(dc, rcClose_, 2, zoomed, ui::kText);
+        // 오른쪽 끝: 창 버튼
+        const bool zoomed = IsZoomed(hwnd_) != FALSE;
+        paintBtn(rcMin_, TitleHit::Min, false);
+        DrawCaptionGlyph(dc, rcMin_, 0, zoomed, ui::kText);
+        paintBtn(rcMax_, TitleHit::Max, false);
+        DrawCaptionGlyph(dc, rcMax_, 1, zoomed, ui::kText);
+        if (hotTitle_ == TitleHit::Close) {
+            ui::FillRectColor(dc, rcClose_, pressedTitle_ == TitleHit::Close ? RGB(0xB7, 0x0F, 0x1E) : RGB(0xE8, 0x11, 0x23));
+            DrawCaptionGlyph(dc, rcClose_, 2, zoomed, RGB(255, 255, 255));
+        } else {
+            DrawCaptionGlyph(dc, rcClose_, 2, zoomed, ui::kText);
+        }
+
     }
-
+    paintBtn(rcMini_, TitleHit::Mini, SettingsService::Get().miniMode);
+    RECT box = rcMini_;
+    InflateRect(&box, -ui::S(5), -ui::S(6));
+    ui::FrameRectColor(dc, box, ui::kText);
+    RECT inset{box.left + ui::S(2), box.bottom - ui::S(7), box.left + ui::S(9), box.bottom - ui::S(2)};
+    ui::FillRectColor(dc, inset, ui::kText);
     BitBlt(wdc, rcTitle_.left, rcTitle_.top, W, H, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldBmp);
     DeleteObject(bmp);
@@ -515,6 +535,7 @@ void MainWindow::ShowMainMenu() {
     AppendLocalizedMenuW(menu, MF_STRING, kMnNewTab, L"새 탭\tCtrl+T");
     AppendLocalizedMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(BuildViewModeMenu(tab ? tab->Mode() : ViewMode::Details)), L"보기 모드");
     AppendLocalizedMenuW(menu, MF_STRING | (SettingsService::Get().state.showBookmarkBar ? MF_CHECKED : 0), kMnBookmarkBar, L"북마크바 표시");
+    AppendMenuW(menu, MF_STRING, kMnMini, SettingsService::Get().state.language == UiLanguage::English ? L"Mini mode" : L"미니모드");
     AppendLocalizedMenuW(menu, MF_STRING, kMnSettings, L"설정");
     AppendLocalizedMenuW(menu, MF_STRING, kMnFind, L"찾기\tCtrl+F");
     AppendLocalizedMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -532,6 +553,7 @@ void MainWindow::ShowMainMenu() {
         case kMnViewLarge:
         case kMnViewMedium: ApplyViewMode(static_cast<int>(cmd - kMnViewDetails)); break;
         case kMnBookmarkBar: ToggleBookmarkBar(); break;
+        case kMnMini: ToggleMini(); break;
         case kMnSettings: OpenSettings(); break;
         case kMnFind: ActivePane()->OpenFind(); break;
         case kMnExit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
@@ -541,6 +563,7 @@ void MainWindow::ShowMainMenu() {
 
 void MainWindow::ExecuteTitleButton(TitleHit hit) {
     switch (hit) {
+        case TitleHit::Mini: ToggleMini(); break;
         case TitleHit::Menu: ShowMainMenu(); break;
         case TitleHit::Settings: OpenSettings(); break;
         case TitleHit::Dual: SetDual(!dual_); break;
@@ -649,6 +672,42 @@ void MainWindow::RefreshVisible() {
 
 // ======================= 종료 / 저장 =======================
 
+void MainWindow::ApplyMiniAlwaysOnTop() {
+    const auto& settings = SettingsService::Get();
+    const bool topmost = settings.miniMode && settings.state.miniAlwaysOnTop;
+    const bool currentlyTopmost = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    if (topmost != currentlyTopmost) {
+        SetWindowPos(hwnd_, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+void MainWindow::ToggleMini() {
+    auto& service = SettingsService::Get();
+    SaveState();
+    const auto& st = service.state;
+    if (IsZoomed(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+    const bool mini = service.miniMode = !service.miniMode;
+    ApplyMiniAlwaysOnTop();
+    const auto normalWidth = dual_ ? st.dualWindowWidth : st.windowWidth;
+    const double w = mini ? st.miniWindowWidth.value_or(kMiniWidthDip) : normalWidth.value_or(800);
+    const double h = mini ? st.miniWindowHeight.value_or(kMiniHeightDip) : st.windowHeight.value_or(600);
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor);
+    const RECT area = monitor.rcWork;
+    RECT rc{};
+    GetWindowRect(hwnd_, &rc);
+    const int width = std::max(ui::S(mini ? kMiniWidthDip : kMinWidthDip), std::min(ui::RcW(area), ui::S(static_cast<int>(w + 0.5))));
+    const int height = std::max(ui::S(mini ? kMiniHeightDip : kMinHeightDip), std::min(ui::RcH(area), ui::S(static_cast<int>(h + 0.5))));
+    SetWindowPos(hwnd_, nullptr, std::max(area.left, std::min(rc.left, area.right - width)),
+                 std::max(area.top, std::min(rc.top, area.bottom - height)), width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!mini && st.isMaximized) ShowWindow(hwnd_, SW_MAXIMIZE);
+    left_->ApplyDpi();
+    right_->ApplyDpi();
+    LayoutAll();
+    ActivePane()->FocusFiles();
+}
+
 void MainWindow::SaveState() {
     AppSettings& s = SettingsService::Get().state;
     s.left = left_->Capture();
@@ -659,10 +718,15 @@ void MainWindow::SaveState() {
     if (GetWindowPlacement(hwnd_, &wp)) {
         const double width = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) * 96.0 / ui::dpi;
         const double height = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) * 96.0 / ui::dpi;
-        s.isMaximized = wp.showCmd == SW_SHOWMAXIMIZED;
-        s.windowHeight = height;
-        if (dual_) s.dualWindowWidth = width;
-        else s.windowWidth = width;
+        if (!SettingsService::Get().miniMode) {
+            s.isMaximized = wp.showCmd == SW_SHOWMAXIMIZED;
+            s.windowHeight = height;
+            if (dual_) s.dualWindowWidth = width;
+            else s.windowWidth = width;
+        } else {
+            s.miniWindowWidth = width;
+            s.miniWindowHeight = height;
+        }
     }
     if (dual_) {
         RECT ar = PaneArea();
@@ -904,8 +968,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_GETMINMAXINFO: {
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-            info->ptMinTrackSize.x = ui::S(kMinWidthDip);
-            info->ptMinTrackSize.y = ui::S(kMinHeightDip);
+            info->ptMinTrackSize.x = ui::S(SettingsService::Get().miniMode ? kMiniWidthDip : kMinWidthDip);
+            info->ptMinTrackSize.y = ui::S(SettingsService::Get().miniMode ? kMiniHeightDip : kMinHeightDip);
             return 0;
         }
         case WM_DPICHANGED: {

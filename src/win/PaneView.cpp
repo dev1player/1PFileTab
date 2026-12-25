@@ -369,13 +369,14 @@ public:
         if (r == 0) delete this;
         return r;
     }
-    STDMETHODIMP DragEnter(IDataObject* data, DWORD keyState, POINTL, DWORD* effect) override {
+    STDMETHODIMP DragEnter(IDataObject* data, DWORD keyState, POINTL pt, DWORD* effect) override {
         FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        right_ = (keyState & MK_RBUTTON) != 0;
         hasFiles_ = data && SUCCEEDED(data->QueryGetData(&fmt));
         *effect = Effect(keyState);
         return S_OK;
     }
-    STDMETHODIMP DragOver(DWORD keyState, POINTL, DWORD* effect) override {
+    STDMETHODIMP DragOver(DWORD keyState, POINTL pt, DWORD* effect) override {
         *effect = Effect(keyState);
         return S_OK;
     }
@@ -390,7 +391,7 @@ public:
         STGMEDIUM medium{};
         if (SUCCEEDED(data->GetData(&fmt, &medium))) {
             std::vector<std::wstring> paths;
-            HDROP drop = static_cast<HDROP>(GlobalLock(medium.hGlobal));
+            HDROP drop = reinterpret_cast<HDROP>(medium.hGlobal);
             if (drop) {
                 UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
                 for (UINT i = 0; i < count; ++i) {
@@ -400,31 +401,16 @@ public:
                     s.resize(len);
                     paths.push_back(std::move(s));
                 }
-                GlobalUnlock(medium.hGlobal);
             }
             ReleaseStgMedium(&medium);
 
             POINT p{pt.x, pt.y};
             ScreenToClient(pane_->hwnd(), &p);
-            if (pane_->IsOverBookmarkRow(p)) {
+            if (!right_ && pane_->IsOverBookmarkRow(p)) {
                 pane_->AddBookmarksFromPaths(paths);
                 *effect = DROPEFFECT_COPY;
             } else {
-                std::wstring dest = pane_->CurrentPath();
-                if (!dest.empty() && !path::IsThisPc(dest) && !paths.empty()) {
-                    bool move = (keyState & MK_SHIFT) != 0;
-                    if (!move) {
-                        wchar_t dstVolume[MAX_PATH]{};
-                        move = GetVolumePathNameW(dest.c_str(), dstVolume, MAX_PATH) != FALSE;
-                        for (const auto& src : paths) {
-                            wchar_t srcVolume[MAX_PATH]{};
-                            if (!GetVolumePathNameW(src.c_str(), srcVolume, MAX_PATH) || _wcsicmp(srcVolume, dstVolume) != 0) { move = false; break; }
-                        }
-                    }
-                    if (move) RunMove(paths, dest, pane_->hwnd());
-                    else RunCopy(paths, dest, pane_->hwnd());
-                    *effect = move ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
-                }
+                *effect = pane_->FvDropFiles(paths, pane_->CurrentPath(), keyState | (right_ ? MK_RBUTTON : 0), L"", {pt.x, pt.y});
             }
         }
         hasFiles_ = false;
@@ -440,6 +426,7 @@ private:
 
     PaneView* pane_;
     ULONG refs_ = 1;
+    bool right_ = false;
     bool hasFiles_ = false;
 };
 
@@ -1287,9 +1274,48 @@ void PaneView::FvRenameCommitted(const std::wstring& fullPath, const std::wstrin
     if (cb.rename) cb.rename(this, fullPath, newName);
 }
 
-void PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, bool isMove) {
-    if (paths.empty() || targetDir.empty()) return;
-    if (!isMove) {
+DWORD PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::wstring& targetDir, DWORD keys, const std::wstring& exe, POINT screen) {
+    if (paths.empty()) return DROPEFFECT_NONE;
+    enum Action { Default, Compress, Copy, Move, Run, Cancel };
+    const bool right = (keys & MK_RBUTTON) != 0;
+    const bool en = SettingsService::Get().state.language == UiLanguage::English;
+    UINT action = exe.empty() ? Default : Run;
+    if (right) {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return DROPEFFECT_NONE;
+        AppendMenuW(menu, MF_STRING, Compress, en ? L"Compress" : L"압축하기");
+        AppendMenuW(menu, MF_STRING, Copy, en ? L"Copy" : L"복사하기");
+        AppendMenuW(menu, MF_STRING, Move, en ? L"Move" : L"이동하기");
+        if (!exe.empty()) AppendMenuW(menu, MF_STRING, Run, en ? L"Open with this program" : L"이 프로그램으로 실행");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, Cancel, en ? L"Cancel" : L"취소");
+        action = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, hwnd_, nullptr);
+        DestroyMenu(menu);
+        if (action < Compress || action > Run) return DROPEFFECT_NONE;
+    }
+    if (action == Run) {
+        std::wstring args;
+        for (const auto& p : paths) {
+            if (EqualsNoCase(p, exe) || p.find(L'"') != std::wstring::npos) return DROPEFFECT_NONE;
+            if (!args.empty()) args += L" ";
+            size_t end = p.size();
+            while (end && p[end - 1] == L'\\') --end;
+            args += QuoteArg(p + p.substr(end));
+        }
+        if (!LaunchProcessDetached(exe, args, path::Parent(exe))) {
+            ui::ShowError(hwnd_, en ? L"Could not launch the program." : L"프로그램을 실행하지 못했습니다.");
+            return DROPEFFECT_NONE;
+        }
+        return DROPEFFECT_COPY;
+    }
+    if (targetDir.empty() || path::IsThisPc(targetDir)) return DROPEFFECT_NONE;
+    for (const auto& p : paths) if (EqualsNoCase(p, targetDir)) return DROPEFFECT_NONE;
+    if (action == Compress) {
+        ExecuteCompressArchive(hwnd_, DetectPrimaryArchiver(), paths, targetDir);
+        return DROPEFFECT_COPY;
+    }
+    bool isMove = right ? action == Move : (keys & MK_SHIFT) != 0;
+    if (!right && !isMove && !(keys & MK_CONTROL)) {
         wchar_t dstVolume[MAX_PATH]{};
         bool sameVolume = GetVolumePathNameW(targetDir.c_str(), dstVolume, MAX_PATH) != FALSE;
         for (const auto& src : paths) {
@@ -1301,16 +1327,17 @@ void PaneView::FvDropFiles(const std::vector<std::wstring>& paths, const std::ws
     std::vector<std::wstring> filtered;
     filtered.reserve(paths.size());
     for (const auto& p : paths) {
-        if (!EqualsNoCase(path::Parent(p), targetDir)) {
+        if ((right && !isMove) || !EqualsNoCase(path::Parent(p), targetDir)) {
             filtered.push_back(p);
         }
     }
-    if (filtered.empty()) return;
+    if (filtered.empty()) return DROPEFFECT_NONE;
     if (isMove) {
         RunMove(filtered, targetDir, hwnd_);
     } else {
         RunCopy(filtered, targetDir, hwnd_);
     }
+    return isMove ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
 }
 
 // 열 너비를 바꾸면, 같은 폴더를 가리키는 북마크에도 그 너비를 기억시킨 뒤 설정을 저장한다.

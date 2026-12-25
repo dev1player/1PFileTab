@@ -107,7 +107,7 @@ std::wstring TranslateUiText(std::wstring_view text) {
         {L"변경", L"Rename"}, {L"이름 확인", L"Name validation"}, {L"북마크 수정", L"Edit bookmark"},
         {L"북마크 이름을 입력하세요.", L"Enter a bookmark name."}, {L"경로를 입력하세요.", L"Enter a path."},
         {L"올바르지 않은 경로 형식입니다:", L"The path format is invalid:"}, {L"존재하지 않는 폴더 경로입니다.", L"The folder path does not exist."},
-        {L"외형", L"Appearance"}, {L"텍스트", L"Text"}, {L"단축키", L"Shortcuts"}, {L"테마", L"Theme"},
+        {L"일반", L"General"}, {L"미니모드일 때 항상 위에", L"Always on top in mini mode"}, {L"창 닫기", L"Close window"}, {L"텍스트", L"Text"}, {L"단축키", L"Shortcuts"}, {L"테마", L"Theme"},
         {L"다크 모드", L"Dark mode"}, {L"아이콘", L"Icons"}, {L"큰 아이콘 여백", L"Large icon spacing"},
         {L"보통 아이콘 여백", L"Medium icon spacing"}, {L"기타", L"Other"}, {L"북마크바 표시", L"Show bookmarks bar"},
         {L"자세히 모드일 때 열제목 표시 안함", L"Hide details column headers"},

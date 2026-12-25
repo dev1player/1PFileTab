@@ -51,28 +51,37 @@ public:
         if (r == 0) delete this;
         return r;
     }
-    STDMETHODIMP DragEnter(IDataObject* data, DWORD keyState, POINTL, DWORD* effect) override {
+    STDMETHODIMP DragEnter(IDataObject* data, DWORD keyState, POINTL pt, DWORD* effect) override {
         FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        right_ = (keyState & MK_RBUTTON) != 0;
         hasFiles_ = data && SUCCEEDED(data->QueryGetData(&fmt));
+        POINT p{pt.x, pt.y};
+        ScreenToClient(view_->hwnd(), &p);
+        view_->SetDropHover(hasFiles_ ? view_->HitTest(p.x, p.y) : -1);
         *effect = Effect(keyState);
         return S_OK;
     }
-    STDMETHODIMP DragOver(DWORD keyState, POINTL, DWORD* effect) override {
+    STDMETHODIMP DragOver(DWORD keyState, POINTL pt, DWORD* effect) override {
+        POINT p{pt.x, pt.y};
+        ScreenToClient(view_->hwnd(), &p);
+        view_->SetDropHover(hasFiles_ ? view_->HitTest(p.x, p.y) : -1);
         *effect = Effect(keyState);
         return S_OK;
     }
     STDMETHODIMP DragLeave() override {
+        view_->SetDropHover(-1);
         hasFiles_ = false;
         return S_OK;
     }
     STDMETHODIMP Drop(IDataObject* data, DWORD keyState, POINTL pt, DWORD* effect) override {
+        view_->SetDropHover(-1);
         *effect = DROPEFFECT_NONE;
         if (!data || !hasFiles_ || !view_) return S_OK;
         FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         STGMEDIUM medium{};
         if (SUCCEEDED(data->GetData(&fmt, &medium))) {
             std::vector<std::wstring> paths;
-            HDROP drop = static_cast<HDROP>(GlobalLock(medium.hGlobal));
+            HDROP drop = reinterpret_cast<HDROP>(medium.hGlobal);
             if (drop) {
                 UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
                 for (UINT i = 0; i < count; ++i) {
@@ -82,15 +91,13 @@ public:
                     s.resize(len);
                     paths.push_back(std::move(s));
                 }
-                GlobalUnlock(medium.hGlobal);
             }
             ReleaseStgMedium(&medium);
 
             POINT p{pt.x, pt.y};
             ScreenToClient(view_->hwnd(), &p);
             int itemIdx = view_->HitTest(p.x, p.y);
-            view_->HandleDroppedFiles(paths, itemIdx, keyState);
-            *effect = (keyState & MK_SHIFT) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+            *effect = view_->HandleDroppedFiles(paths, itemIdx, keyState | (right_ ? MK_RBUTTON : 0), {pt.x, pt.y});
         }
         hasFiles_ = false;
         return S_OK;
@@ -104,6 +111,7 @@ private:
 
     FileView* view_;
     ULONG refs_ = 1;
+    bool right_ = false;
     bool hasFiles_ = false;
 };
 
@@ -193,7 +201,7 @@ void FileView::ComputeLayout() {
     fullH_ = rc.bottom;
     ch_ = std::max(0, fullH_ - (Finding() ? ui::S(36) : 0));
     m_.rowH = std::max({ui::FitHeight(FontElement::Name, 30), ui::FitHeight(FontElement::Size, 30), ui::FitHeight(FontElement::Date, 30)});
-    m_.headerH = SettingsService::Get().state.showDetailsHeader ? ui::FitHeight(FontElement::Header, 14) : 0; //열제목 높이
+    m_.headerH = !SettingsService::Get().miniMode && SettingsService::Get().state.showDetailsHeader ? ui::FitHeight(FontElement::Header, 14) : 0; //열제목 높이
     m_.nameIcon = ui::S(20);
     m_.iconPx = mode_ == ViewMode::LargeIcons ? 128 : 64;   // 실제 화면 픽셀 기준(WPF 버전과 같은 규칙)
     const IconMargins& mg = SettingsService::Get().Margins(mode_);
@@ -326,6 +334,11 @@ void FileView::ColumnLayout(int& nameW, int& sizeW, int& modW) const {
     ColumnWidths columns = tab_ ? tab_->columns : ColumnWidths{};
     const int scrollbarWidth = MaxScroll() > 0 ? ui::S(5) : 0;
     const int contentRight = std::max(0, cw_ - scrollbarWidth);
+    if (SettingsService::Get().miniMode) {
+        sizeW = modW = 0;
+        nameW = contentRight;
+        return;
+    }
     const int availableDip = static_cast<int>(static_cast<int64_t>(std::max(0, contentRight - ui::S(kNameMinDip))) * 96 / ui::dpi);
     ClampColumnWidths(columns, availableDip);
     sizeW = ui::S(columns.size);
@@ -444,21 +457,28 @@ std::wstring FileView::FullPath(const FileEntry& e) const {
     return path::IsThisPc(dir_) ? e.name : path::Combine(dir_, e.name);
 }
 
-void FileView::HandleDroppedFiles(const std::vector<std::wstring>& paths, int targetItemIdx, DWORD keyState) {
-    if (paths.empty() || !host_) return;
-    std::wstring targetDir;
-    if (targetItemIdx >= 0 && items_ && static_cast<size_t>(targetItemIdx) < items_->size()) {
-        const auto& entry = (*items_)[static_cast<size_t>(targetItemIdx)];
-        if (entry.IsDir()) {
-            targetDir = FullPath(entry);
-        }
+void FileView::SetDropHover(int index) {
+    if (index < 0 || index >= ItemCount()) index = -1;
+    else {
+        const auto& e = (*items_)[index];
+        if (!e.IsDir() && !EqualsNoCase(path::Extension(e.name), L".exe")) index = -1;
     }
-    if (targetDir.empty()) {
-        targetDir = tab_ ? tab_->Path() : L"";
+    if (index != dropHover_) {
+        dropHover_ = index;
+        RepaintNow();
     }
-    if (targetDir.empty() || path::IsThisPc(targetDir)) return;
-    bool isMove = (keyState & MK_SHIFT) != 0;
-    host_->FvDropFiles(paths, targetDir, isMove);
+}
+
+DWORD FileView::HandleDroppedFiles(const std::vector<std::wstring>& paths, int index, DWORD keys, POINT screen) {
+    if (paths.empty() || !host_) return DROPEFFECT_NONE;
+    std::wstring dest = tab_ ? tab_->Path() : L"";
+    std::wstring exe;
+    if (index >= 0 && index < ItemCount()) {
+        const auto& e = (*items_)[index];
+        if (e.IsDir()) dest = FullPath(e);
+        else if (EqualsNoCase(path::Extension(e.name), L".exe")) exe = FullPath(e);
+    }
+    return host_->FvDropFiles(paths, dest, keys, exe, screen);
 }
 
 std::vector<std::wstring> FileView::SelectedPaths() const {
@@ -783,7 +803,8 @@ void FileView::PaintDetails(HDC dc, uint64_t frame) {
             RECT row{0, y, cw_, y + m_.rowH};
             const bool selected = static_cast<size_t>(i) < sel_.size() && sel_[static_cast<size_t>(i)] != 0;
             COLORREF bg = selected ? (focused ? ui::kSelectFill : ui::kSelectFillInactive) : ((i & 1) ? ui::kRowAlt : ui::kPanelBg);
-            ui::FillRectColor(dc, row, bg);
+            ui::FillRectColor(dc, row, i == dropHover_ ? ui::kSelectFill : bg);
+            if (i == dropHover_) ui::FrameRectColor(dc, row, ui::kAccent);
 
             ImagePtr img = images.ForEntry(e, dir_, m_.nameIcon, false, epoch_, frame);
             RECT iconCell{ui::S(4), y, ui::S(4) + m_.nameIcon, y + m_.rowH};
@@ -797,13 +818,15 @@ void FileView::PaintDetails(HDC dc, uint64_t frame) {
             } else {
                 DrawFindName(dc, i, e.name, nameRc, textFlags);
             }
-            if (!e.IsDir()) {
-                RECT sizeRc{nameW + ui::S(4), y, nameW + sizeW - ui::S(4), y + m_.rowH};
-                ui::DrawTextIn(dc, FormatSize(static_cast<int64_t>(e.size)), sizeRc, textFlags, ui::kText, ui::ElementFont(FontElement::Size));
-            }
-            RECT modRc{nameW + sizeW + ui::S(4), y, cw_ - ui::S(4), y + m_.rowH};
-            ui::DrawTextIn(dc, FormatModified(e.modified), modRc, textFlags, ui::kText, ui::ElementFont(FontElement::Date));
+            if (!SettingsService::Get().miniMode) {
+                if (!e.IsDir()) {
+                    RECT sizeRc{nameW + ui::S(4), y, nameW + sizeW - ui::S(4), y + m_.rowH};
+                    ui::DrawTextIn(dc, FormatSize(static_cast<int64_t>(e.size)), sizeRc, textFlags, ui::kText, ui::ElementFont(FontElement::Size));
+                }
+                RECT modRc{nameW + sizeW + ui::S(4), y, cw_ - ui::S(4), y + m_.rowH};
+                ui::DrawTextIn(dc, FormatModified(e.modified), modRc, textFlags, ui::kText, ui::ElementFont(FontElement::Date));
 
+            }
             if (focused && i == focus_) {
                 RECT fr = row;
                 InflateRect(&fr, -1, -1);
@@ -838,6 +861,10 @@ void FileView::PaintTiles(HDC dc, uint64_t frame) {
                 InflateRect(&sr, -ui::S(2), -ui::S(2));
                 ui::FillRectColor(dc, sr, focused ? ui::kSelectFill : ui::kSelectFillInactive);
                 ui::FrameRectColor(dc, sr, ui::kSelectBorder);
+            }
+            if (i == dropHover_) {
+                ui::FillRectColor(dc, tile, ui::kSelectFill);
+                ui::FrameRectColor(dc, tile, ui::kAccent);
             }
             const int contentH = m_.iconPx + gap + textH;
             const int top = y0 + (m_.tileH - contentH) / 2;
@@ -996,9 +1023,9 @@ void FileView::OnMouseMove(int x, int y, WPARAM keys) {
         NotifySelection();
         return;
     }
-    if (dragCandidate_ && (keys & MK_LBUTTON)) {
+    if ((dragCandidate_ && (keys & MK_LBUTTON)) || (rightCandidate_ && (keys & MK_RBUTTON))) {
         if (std::abs(x - downPt_.x) >= GetSystemMetrics(SM_CXDRAG) || std::abs(y - downPt_.y) >= GetSystemMetrics(SM_CYDRAG)) {
-            dragCandidate_ = false;
+            rightCandidate_ = dragCandidate_ = false;
             collapseTo_ = -1;
             ReleaseCapture();
             std::vector<std::wstring> paths = SelectedPaths();
@@ -1608,6 +1635,7 @@ LRESULT FileView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONUP: OnLButtonUp(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)); return 0;
         case WM_CAPTURECHANGED:
             if (reinterpret_cast<HWND>(lParam) != hwnd_) {
+                rightCandidate_ = dragCandidate_ = false;
                 resizingCol_ = 0;
                 headerDown_ = -1;
                 draggingThumb_ = false;
@@ -1630,8 +1658,19 @@ LRESULT FileView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 focus_ = anchor_ = idx;
                 NotifySelection();
             }
+            if (idx >= 0) {
+                downPt_ = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                rightCandidate_ = true;
+                SetCapture(hwnd_);
+            }
             return 0;
         }
+        case WM_RBUTTONUP:
+            if (rightCandidate_) {
+                rightCandidate_ = false;
+                if (GetCapture() == hwnd_) ReleaseCapture();
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_CONTEXTMENU: {
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (lParam == -1) {   // 키보드(Shift+F10, 메뉴 키)
